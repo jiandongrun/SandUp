@@ -85,7 +85,7 @@ public sealed class BreakOverlayHost(Dispatcher dispatcher,Action<Exception>? re
         public TextBlock MemoFeedback { get; init; } = null!;
         public Button ConfirmMemo { get; init; } = null!;
         public bool MemoSelected { get; set; }
-        public StackPanel? Activities { get; set; }
+        public ActivityCheckInEditor? Activities { get; set; }
         public Button? Continue { get; set; }
         public Button? Finish { get; set; }
         public bool Closed { get; set; }
@@ -115,7 +115,7 @@ public sealed class BreakOverlayHost(Dispatcher dispatcher,Action<Exception>? re
                 return new OverlayResult(request.BatchId, request.Displays.Select(d=>d.DisplayId).ToArray(), [], true, null);
             }, DispatcherPriority.Normal, cancellation).Task.WaitAsync(Remaining(), cancellation).ConfigureAwait(false);
         }
-        catch (Exception error) { CloseAll(request.BatchId, OverlayCloseReason.Failure); try{reportFailure?.Invoke(error);}catch{} return new(request.BatchId, [], request.Displays.Select(d=>d.DisplayId).ToArray(), false, ErrorCode.OverlayUnavailable); }
+        catch (Exception error) { ErrorLog.Report("overlay.host", error); CloseAll(request.BatchId, OverlayCloseReason.Failure); try{reportFailure?.Invoke(error);}catch(Exception report){ErrorLog.Report("overlay.report",report);} return new(request.BatchId, [], request.Displays.Select(d=>d.DisplayId).ToArray(), false, ErrorCode.OverlayUnavailable); }
     }
     private Task[] Create(OverlayRequest request)
     {
@@ -271,10 +271,12 @@ public sealed class BreakOverlayHost(Dispatcher dispatcher,Action<Exception>? re
                 s.Guidance.Visibility = Visibility.Visible;
                 s.Guidance.Text="刚才做了哪些活动？可多选，也可以直接继续。";
                 s.ChangePrompt.Visibility=Visibility.Collapsed;
-                s.Activities=new StackPanel { HorizontalAlignment=HorizontalAlignment.Center, Margin=new Thickness(10) };
-                foreach(var activity in model.CheckInActivities)
-                    s.Activities.Children.Add(new CheckBox { Content=activity.DisplayName, Tag=activity.ActivityId, FontSize=20, Margin=new Thickness(8,5,8,5) });
-                s.Panel.Children.Insert(s.Panel.Children.IndexOf(s.Buttons),s.Activities);
+                var editor = new ActivityCheckInEditor(model.CheckInActivities, choiceSize: 20, allowSaveToCatalog: true)
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(10)
+                };
+                s.Activities = editor;
+                s.Panel.Children.Insert(s.Panel.Children.IndexOf(s.Buttons),editor);
                 Button Choice(string text, OverlayActionKind action, bool primary)
                 {
                     var button=new Button { Content=text, FontSize=18, FontWeight=primary?FontWeights.Bold:FontWeights.Normal,
@@ -284,10 +286,11 @@ public sealed class BreakOverlayHost(Dispatcher dispatcher,Action<Exception>? re
                         BorderBrush=UiTheme.Line };
                     button.Click+=(_,_)=>
                     {
-                        if(!button.IsEnabled || invalidated.ContainsKey(model.BatchId) || !checkInSubmitted.Add(model.BatchId))return;
+                        if(!button.IsEnabled || invalidated.ContainsKey(model.BatchId) || checkInSubmitted.Contains(model.BatchId))return;
+                        if(!editor.TryRead(out var selected, out var other))return;
+                        checkInSubmitted.Add(model.BatchId);
                         foreach(var surface in surfaces) { if(surface.Continue is not null)surface.Continue.IsEnabled=false; if(surface.Finish is not null)surface.Finish.IsEnabled=false; }
-                        var selected=s.Activities.Children.OfType<CheckBox>().Where(c=>c.IsChecked==true).Select(c=>(string)c.Tag).ToArray();
-                        Actions?.Invoke(new OverlayAction(model.BatchId,s.SessionId,action) { ActivityIds=selected });
+                        Actions?.Invoke(new OverlayAction(model.BatchId,s.SessionId,action) { ActivityIds=selected, OtherActivity=other });
                     };
                     return button;
                 }
@@ -299,10 +302,11 @@ public sealed class BreakOverlayHost(Dispatcher dispatcher,Action<Exception>? re
             s.Finish!.IsEnabled=!checkInSubmitted.Contains(model.BatchId)&&model.AllowedActions.Contains(OverlayActionKind.FinishBreakForNow);
         }
         if (enteringCheckIn && history is not null && model.CheckInLocalDate is DateOnly day)
-            _ = LoadReminderPreviewAsync(surfaces, model.BatchId, day);
+            _ = LoadReminderPreviewAsync(surfaces, model.BatchId, day, model.CheckInActivities!);
     }
 
-    private async Task LoadReminderPreviewAsync(IReadOnlyList<Surface> surfaces, Guid batchId, DateOnly date)
+    private async Task LoadReminderPreviewAsync(IReadOnlyList<Surface> surfaces, Guid batchId, DateOnly date,
+        IReadOnlyList<ActivityDefinition> activities)
     {
         try
         {
@@ -313,36 +317,30 @@ public sealed class BreakOverlayHost(Dispatcher dispatcher,Action<Exception>? re
                 foreach (var surface in surfaces)
                 {
                     if (surface.Closed || surface.Activities is null) continue;
-                    foreach (var choice in surface.Activities.Children.OfType<CheckBox>())
-                        AddReminderPreview(choice, day.Reminder.Levels);
+                    foreach (var activity in activities)
+                        AddReminderPreview(surface.Activities.Choice(activity.ActivityId), activity, day.Reminder.Levels);
+                    surface.Activities.ShowOtherPreview(day.Reminder.Levels);
                 }
             });
         }
-        catch { /* A failed preview must never block completion. */ }
+        catch (Exception error) { ErrorLog.Report("overlay.preview", error); /* A failed preview must never block completion. */ }
     }
 
-    private static void AddReminderPreview(CheckBox choice, ReminderLevels levels)
+    private static void AddReminderPreview(CheckBox choice, ActivityDefinition activity, ReminderLevels levels)
     {
-        var id = (string)choice.Tag;
-        var parts = id switch
-        {
-            "look_away" => new[] { BodyPart.Eyes },
-            "relax_shoulders_hands" => new[] { BodyPart.Shoulders },
-            "walk" => new[] { BodyPart.Back, BodyPart.Abdomen, BodyPart.Legs, BodyPart.Pelvic },
-            _ => Array.Empty<BodyPart>()
-        };
+        var parts = BodyPartDisplay.Order.Where(part => activity.Recovery.For(part) > 0).ToArray();
         if (parts.Length == 0) return;
-        var restored = levels.Restore(id);
-        var name = (string)choice.Content;
+        var restored = levels.Restore(activity.Recovery);
+        var name = activity.DisplayName;
         var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = name });
+        content.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, MaxWidth = 290 });
         var meters = new List<(BodyPart Part, string Label, ProgressBar Bar, TextBlock Value)>();
         foreach (var part in parts)
         {
             var label = BodyPartDisplay.Name(part);
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1, 0, 0) };
-            row.Children.Add(new TextBlock { Text = label, Width = 90, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-            var bar = new ProgressBar { Minimum = 0, Maximum = ReminderLevels.Maximum, Width = 100, Height = 8,
+            row.Children.Add(new TextBlock { Text = label, Width = 43, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+            var bar = new ProgressBar { Minimum = 0, Maximum = ReminderLevels.Maximum, Width = 64, Height = 8,
                 Foreground = UiTheme.Green, Background = UiTheme.Line,
                 VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Focusable = false };
             var value = new TextBlock { FontSize = 12, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -350,7 +348,7 @@ public sealed class BreakOverlayHost(Dispatcher dispatcher,Action<Exception>? re
             meters.Add((part, label, bar, value));
         }
         choice.Content = content;
-        choice.ToolTip = "勾选后预览，保存选择后更新今日耐久度。";
+        choice.ToolTip = "勾选后预览此活动的恢复效果，保存后更新耐久度。";
         void Refresh()
         {
             var selected = choice.IsChecked == true ? restored : levels;

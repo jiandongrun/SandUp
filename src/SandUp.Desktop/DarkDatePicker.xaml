@@ -105,19 +105,35 @@
     </Style>
 
     <Style TargetType="DatePicker">
+        <Setter Property="Foreground" Value="{x:Static ui:UiTheme.Blue}"/>
         <Setter Property="CalendarStyle" Value="{StaticResource DateCalendarStyle}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="DatePicker">
                     <Grid x:Name="PART_Root">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="29"/></Grid.ColumnDefinitions>
-                        <Border Grid.ColumnSpan="2" x:Name="Field" Background="{x:Static ui:UiTheme.Field}" BorderBrush="{x:Static ui:UiTheme.Line}" BorderThickness="1" CornerRadius="5"/>
-                        <DatePickerTextBox x:Name="PART_TextBox" Foreground="{x:Static ui:UiTheme.Text}" CaretBrush="{x:Static ui:UiTheme.Text}" Padding="7,3">
+                        <Border Grid.ColumnSpan="2" x:Name="Field" Background="{DynamicResource ControlFieldBrush}" BorderBrush="{DynamicResource ControlLineBrush}" BorderThickness="1" CornerRadius="5"/>
+                        <DatePickerTextBox x:Name="PART_TextBox" Foreground="{DynamicResource ControlTextBrush}" CaretBrush="{DynamicResource ControlTextBrush}" Padding="7,3">
                             <DatePickerTextBox.Template>
                                 <ControlTemplate TargetType="DatePickerTextBox">
                                     <Grid Margin="{TemplateBinding Padding}">
                                         <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
-                                        <ContentControl x:Name="PART_Watermark" IsHitTestVisible="False" VerticalAlignment="Center" Foreground="{x:Static ui:UiTheme.Muted}" Visibility="Collapsed"/>
+                                        <ContentControl x:Name="PART_Watermark" IsHitTestVisible="False" VerticalAlignment="Center" Foreground="{DynamicResource ControlMutedBrush}" Visibility="Collapsed">
+                                            <ContentControl.ContentTemplate>
+                                                <DataTemplate>
+                                                    <Grid>
+                                                        <TextBlock x:Name="DatePrompt" Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=DatePicker}}"/>
+                                                        <ContentPresenter x:Name="DefaultPrompt" Content="{Binding}" Visibility="Collapsed"/>
+                                                    </Grid>
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=DatePicker}}" Value="{x:Null}">
+                                                            <Setter TargetName="DatePrompt" Property="Visibility" Value="Collapsed"/>
+                                                            <Setter TargetName="DefaultPrompt" Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
+                                                </DataTemplate>
+                                            </ContentControl.ContentTemplate>
+                                        </ContentControl>
                                     </Grid>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="Text" Value=""><Setter TargetName="PART_Watermark" Property="Visibility" Value="Visible"/></Trigger>
@@ -128,12 +144,12 @@
                         </DatePickerTextBox>
                         <Button x:Name="PART_Button" Grid.Column="1" MinHeight="27" Margin="1" Padding="4"
                                 Background="Transparent" AutomationProperties.Name="打开日历">
-                            <Path Data="M2,3 L14,3 14,14 2,14 Z M2,7 L14,7 M5,1 L5,5 M11,1 L11,5" Stroke="{x:Static ui:UiTheme.Blue}" StrokeThickness="1.2"/>
+                            <Path Data="M2,3 L14,3 14,14 2,14 Z M2,7 L14,7 M5,1 L5,5 M11,1 L11,5" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.2"/>
                         </Button>
                         <Popup x:Name="PART_Popup" Placement="Bottom" PlacementTarget="{Binding ElementName=PART_Root}" AllowsTransparency="True" StaysOpen="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="{x:Static ui:UiTheme.Green}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource ControlAccentBrush}"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

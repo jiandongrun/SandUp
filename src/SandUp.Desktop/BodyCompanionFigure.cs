@@ -35,6 +35,17 @@ internal sealed class BodyCompanionFigure : FrameworkElement
     private readonly DispatcherTimer blinkTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(5) };
     private BodyPart? highlightedPart;
     private HoverRegion hoveredRegion;
+    private bool stacked;
+
+    internal bool Stacked
+    {
+        get => stacked;
+        set
+        {
+            stacked = value;
+            InvalidateVisual();
+        }
+    }
 
     public BodyCompanionFigure(RowDefinitionCollection rows)
     {
@@ -113,13 +124,24 @@ internal sealed class BodyCompanionFigure : FrameworkElement
     {
         var (scale, left, top) = FigurePlacement();
         if (scale <= 0) return;
+
+        if (!stacked) DrawLinks(dc, scale, left, top);
+        dc.PushTransform(new MatrixTransform(scale, 0, 0, scale, left, top));
+        dc.DrawDrawing(StandingBody);
+        CompanionArtwork.DrawHands(dc, leftWave, rightWave);
+        CompanionArtwork.DrawEyes(dc, eyeBlink);
+        dc.Pop();
+    }
+
+    private void DrawLinks(DrawingContext dc, double scale, double left, double top)
+    {
         var right = ActualWidth - 5;
         Point Place(Point point) => new(left + point.X * scale, top + point.Y * scale);
-        var rowTop = rows[0].ActualHeight;
+        var rowTop = rows[1].ActualHeight;
         for (int i = 0; i < BodyPartDisplay.Order.Count; i++)
         {
             var part = BodyPartDisplay.Order[i];
-            var rowHeight = rows[i + 1].ActualHeight;
+            var rowHeight = rows[i + 2].ActualHeight;
             var target = new Point(right, rowTop + rowHeight / 2);
             rowTop += rowHeight;
             var origin = Place(Landmarks[part]);
@@ -141,17 +163,17 @@ internal sealed class BodyCompanionFigure : FrameworkElement
             dc.DrawEllipse(pen.Brush, null, target, 1.25, 1.25);
         }
 
-        dc.PushTransform(new MatrixTransform(scale, 0, 0, scale, left, top));
-        dc.DrawDrawing(StandingBody);
-        CompanionArtwork.DrawHands(dc, leftWave, rightWave);
-        CompanionArtwork.DrawEyes(dc, eyeBlink);
-        dc.Pop();
     }
 
     private (double Scale, double Left, double Top) FigurePlacement()
     {
         if (ActualWidth < 40 || ActualHeight < 40) return default;
-        var header = rows[0].ActualHeight;
+        if (stacked)
+        {
+            var centeredScale = Math.Min(1, Math.Min((ActualWidth - 12) / FigureWidth, (ActualHeight - 6) / FigureHeight));
+            return (centeredScale, (ActualWidth - FigureWidth * centeredScale) / 2, (ActualHeight - FigureHeight * centeredScale) / 2);
+        }
+        var header = rows[1].ActualHeight;
         var scale = Math.Min(1, Math.Min((ActualWidth - 11) / FigureWidth, (ActualHeight - header - 4) / FigureHeight));
         var left = Math.Clamp((ActualWidth - FigureWidth) / 3, 1, 18);
         var top = header + (ActualHeight - header - FigureHeight * scale) / 2;

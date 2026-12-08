@@ -133,7 +133,18 @@ public sealed class FloatingClockPresenter:IDisposable
 
     public void SetEnabled(bool enabled)
     {
-        if(disposed)return;preferences=preferences with{Enabled=enabled};Render(app.ReadSnapshot());EnabledChanged?.Invoke(enabled);_=SavePreferences();
+        if (disposed) return;
+        ApplyEnabled(enabled);
+        _ = SavePreferences();
+    }
+
+    public Task<bool> SaveEnabledAsync(bool enabled) => disposed ? Task.FromResult(false) : SavePreferences(enabled);
+
+    private void ApplyEnabled(bool enabled)
+    {
+        preferences = preferences with { Enabled = enabled };
+        Render(app.ReadSnapshot());
+        EnabledChanged?.Invoke(enabled);
     }
     private void UpdateHover()=>countdown.Visibility=hovered&&!hourglass.Turning&&!retractingForRest?Visibility.Visible:Visibility.Hidden;
     private void EndFlip(double angle)
@@ -225,15 +236,34 @@ public sealed class FloatingClockPresenter:IDisposable
     }
     private FloatingPreferences LoadPreferences()
     {
-        try{return preferencesPath is not null&&File.Exists(preferencesPath)?JsonSerializer.Deserialize<FloatingPreferences>(File.ReadAllText(preferencesPath))??new():new();}catch{return new();}
+        try{return preferencesPath is not null&&File.Exists(preferencesPath)?JsonSerializer.Deserialize<FloatingPreferences>(File.ReadAllText(preferencesPath))??new():new();}catch(Exception error){ErrorLog.Report("floating.load-preferences",error);return new();}
     }
-    private async Task SavePreferences()
+    private async Task<bool> SavePreferences(bool? enabled = null)
     {
-        if(preferencesPath is null)return;
         await saveGate.WaitAsync();
-        try{var payload=JsonSerializer.Serialize(preferences);await Task.Run(()=>{var temp=preferencesPath+".tmp";File.WriteAllText(temp,payload);File.Move(temp,preferencesPath,true);});}
-        catch{floating.ToolTip="位置或显示偏好未保存；本次仍可使用。";}
-        finally{saveGate.Release();}
+        try
+        {
+            if (preferencesPath is { } path)
+            {
+                var saved = enabled is bool value ? preferences with { Enabled = value } : preferences;
+                var payload = JsonSerializer.Serialize(saved);
+                await Task.Run(() =>
+                {
+                    var temp = path + ".tmp";
+                    File.WriteAllText(temp, payload);
+                    File.Move(temp, path, true);
+                });
+            }
+            if (enabled is bool visibility) ApplyEnabled(visibility);
+            return true;
+        }
+        catch (Exception error)
+        {
+            ErrorLog.Report("floating.save-preferences", error);
+            floating.ToolTip = "位置或显示偏好未保存，本次仍可使用。";
+            return false;
+        }
+        finally { saveGate.Release(); }
     }
     public void Render(AppSnapshot snapshot)
     {
@@ -319,7 +349,7 @@ public sealed class FloatingClockPresenter:IDisposable
                 feedback.Text = result.Error == ErrorCode.TextTooLong ? "备忘录最多 200 个字，请缩短后再开始休息。" :
                     result.Message ?? "操作未完成，请重试。";
             }
-            catch { feedback.Text = "操作未完成，请重试。"; }
+            catch (Exception error) { ErrorLog.Report("floating.memo", error); feedback.Text = "操作未完成，请重试。"; }
             feedback.Visibility = Visibility.Visible;
             return false;
         }
@@ -353,7 +383,7 @@ public sealed class FloatingClockPresenter:IDisposable
         Add("开始休息", () => new BreakNow(memo.Text == initialMemo ? null : memo.Text), visibleLabel: true);
         warningDelayButtons = snapshot.AllowedCommands.Contains(CommandType.DelayBreak) ?
             [Add("延后 3 分钟", () => new DelayBreak(3)), Add("延后 5 分钟", () => new DelayBreak(5))] : [];
-        Add("应急退出", () => new EmergencyExit(snapshot.CurrentSessionId ?? Guid.Empty, null));
+        var exit = Add("应急退出", () => new EmergencyExit(snapshot.CurrentSessionId ?? Guid.Empty, null));
 
         var window = new Window
         {
@@ -362,6 +392,12 @@ public sealed class FloatingClockPresenter:IDisposable
             ShowInTaskbar = false, ShowActivated = false
         };
         warning = window;
+        window.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != Key.Escape) return;
+            args.Handled = true;
+            exit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
         UiTheme.Apply(window);
         window.Closed += async (_, _) =>
         {

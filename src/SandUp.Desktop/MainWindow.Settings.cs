@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Security;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using SandUp.Application;
 using SandUp.Domain;
@@ -10,15 +9,14 @@ namespace SandUp.Desktop;
 
 public partial class MainWindow
 {
-    private readonly TextBlock settingsStatusLabel = new() { Name = "SettingsSaveStatus", FontSize = 12, FontWeight = FontWeights.SemiBold };
-    private readonly Border settingsStatus = new()
-    {
-        VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
-        Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(7)
-    };
+    private readonly SaveStatusBadge settingsStatus = new("SettingsSaveStatus", "当前设置");
     private SettingsSnapshot lastSavedSettings = null!;
     private string[] savedEditValues = [];
     private bool settingsDirty, savingSettings, checkingSettingsLeave, restoringSettings;
+    private StartupRegistration? startupRegistration;
+    private CheckBox? startupSetting, floatingSetting;
+    private FloatingClockPresenter? floatingPresenter;
+    private bool savedStartup, savedFloating;
 
     internal void AddStartupSetting(StartupRegistration registration)
     {
@@ -26,54 +24,85 @@ public partial class MainWindow
         var toggle = new CheckBox { Content = "开机自启动", Margin = new Thickness(0, 0, 0, 6) };
         var hint = new TextBlock
         {
-            Text = "登录 Windows 后在托盘启动。更改自动保存，下次登录生效。",
+            Text = "保存设置后，下次登录 Windows 生效。",
             Foreground = UiTheme.Muted, TextWrapping = TextWrapping.Wrap
         };
         var feedback = new TextBlock { Foreground = UiTheme.Warning, TextWrapping = TextWrapping.Wrap };
         option.Children.Add(toggle);
         option.Children.Add(hint);
         option.Children.Add(feedback);
+        startupRegistration = registration;
+        startupSetting = toggle;
 
         option.IsVisibleChanged += (_, _) =>
         {
             if (!option.IsVisible) return;
             try
             {
-                toggle.IsChecked = registration.IsRegistered();
-                toggle.IsEnabled = registration.CanEnable || toggle.IsChecked == true;
+                savedStartup = registration.IsRegistered();
+                toggle.IsChecked = savedStartup;
+                toggle.IsEnabled = registration.CanEnable || savedStartup;
                 SetOptionalText(feedback, toggle.IsEnabled ? null : "当前启动路径无法注册。请从固定位置打开 SandUp.exe。");
             }
             catch (Exception error) when (error is UnauthorizedAccessException or SecurityException or IOException)
             {
+                ErrorLog.Report("settings.startup-read", error);
                 toggle.IsEnabled = false;
                 SetOptionalText(feedback, "无法读取 Windows 开机自启动设置。");
             }
         };
-        toggle.Click += (_, _) =>
-        {
-            var enabled = toggle.IsChecked == true;
-            try
-            {
-                registration.SetEnabled(enabled);
-                toggle.IsEnabled = registration.CanEnable || enabled;
-                SetOptionalText(feedback, null);
-            }
-            catch (Exception error) when (error is UnauthorizedAccessException or SecurityException or IOException or InvalidOperationException)
-            {
-                toggle.IsChecked = !enabled;
-                SetOptionalText(feedback, "开机自启动设置未保存，请重试。");
-            }
-        };
+        toggle.Click += (_, _) => OnSettingsEdited();
         settingsPage.Children.Add(option);
     }
 
-    private IEnumerable<string> SettingsEditValues() => cycleEditor.EditValues().Concat(rateEditor.EditValues());
+    private void AddFloatingSetting(FloatingClockPresenter floating)
+    {
+        floatingPresenter = floating;
+        savedFloating = floating.Enabled;
+        var toggle = new CheckBox
+        {
+            Content = "显示悬浮沙漏", IsChecked = savedFloating, Margin = new Thickness(0, 20, 0, 8),
+            ToolTip = "保存设置后生效。"
+        };
+        floatingSetting = toggle;
+        toggle.Click += (_, _) => OnSettingsEdited();
+        void Changed(bool enabled)
+        {
+            bool edited = toggle.IsChecked != savedFloating;
+            savedFloating = enabled;
+            if (!edited || savingSettings) toggle.IsChecked = enabled;
+            UpdateSettingsStatus(SettingsHaveChanges());
+        }
+        floating.EnabledChanged += Changed;
+        Closed += (_, _) => floating.EnabledChanged -= Changed;
+        settingsPage.Children.Add(toggle);
+    }
+
+    private IEnumerable<string> SettingsEditValues() => cycleEditor.EditValues().Concat(rateEditor.EditValues()).Concat(activitySettingsEditor.EditValues());
+
+    private bool SettingsHaveChanges() => !SettingsEditValues().SequenceEqual(savedEditValues) ||
+        startupSetting is { } startup && startup.IsChecked != savedStartup ||
+        floatingSetting is { } floating && floating.IsChecked != savedFloating;
+
+    private void AddActivitiesSavedDuringCheckIn(SettingsSnapshot settings)
+    {
+        if (settings.RestActivities is not { } recent || ReferenceEquals(recent, lastSavedSettings.RestActivities)) return;
+        var known = lastSavedSettings.RestActivities?.CustomActivities.Select(activity => activity.Id).ToHashSet() ?? [];
+        var added = recent.CustomActivities.Where(activity => !known.Contains(activity.Id)).ToArray();
+        if (added.Length == 0) return;
+        savedEditValues = [.. savedEditValues, .. added.SelectMany(activitySettingsEditor.AddSavedActivity)];
+        lastSavedSettings = lastSavedSettings with { RestActivities = recent };
+        UpdateSettingsStatus(SettingsHaveChanges());
+    }
 
     private void RestoreSettings(SettingsSnapshot settings)
     {
         restoringSettings = true;
         cycleEditor.Load(settings);
         rateEditor.SetRates(settings.ReminderRates);
+        activitySettingsEditor.Load(settings.RestActivities);
+        if (startupSetting is { } startup) startup.IsChecked = savedStartup;
+        if (floatingSetting is { } floating) floating.IsChecked = savedFloating;
         lastSavedSettings = settings;
         savedEditValues = SettingsEditValues().ToArray();
         restoringSettings = false;
@@ -85,25 +114,25 @@ public partial class MainWindow
     {
         if (restoringSettings) return;
         settingsFeedback.Text = "";
-        UpdateSettingsStatus(!SettingsEditValues().SequenceEqual(savedEditValues));
+        UpdateSettingsStatus(SettingsHaveChanges());
     }
 
     private void UpdateSettingsStatus(bool dirty)
     {
         settingsDirty = dirty;
-        settingsStatusLabel.Text = savingSettings ? "保存中" : dirty ? "未保存" : "已保存";
-        settingsStatusLabel.Foreground = dirty ? UiTheme.Warning : UiTheme.Green;
-        settingsStatus.Background = dirty ? UiTheme.WarningSurface : UiTheme.Rest;
-        AutomationProperties.SetName(settingsStatusLabel, "当前设置" + settingsStatusLabel.Text);
+        settingsStatus.Update(dirty, savingSettings);
     }
 
     private async Task<bool> SaveSettingsAsync()
     {
         if (savingSettings) return false;
+        AddActivitiesSavedDuringCheckIn(app.ReadSnapshot().DefaultSettings);
         if (!cycleEditor.TryRead(out var plan, out var arrangement, out var cycleError)) return SettingsSaveFailed(cycleError);
         if (!rateEditor.TryRead(out var rates, out var rateError)) return SettingsSaveFailed(rateError);
+        if (!activitySettingsEditor.TryRead(out var activities, out var activityError)) return SettingsSaveFailed(activityError);
 
         var submittedValues = SettingsEditValues().ToArray();
+        var knownActivities = lastSavedSettings.RestActivities?.CustomActivities.Select(activity => activity.Id).ToArray() ?? [];
         savingSettings = true;
         settingsPage.IsEnabled = false;
         UpdateSettingsStatus(settingsDirty);
@@ -117,27 +146,43 @@ public partial class MainWindow
                     return SettingsSaveFailed("本地记录仍无法写入，设置尚未保存。");
             }
             var command = new UpdateSettings((int)(lastSavedSettings.WorkDurationMs / 60_000),
-                (int)(lastSavedSettings.RestDurationMs / 60_000), rates) { CyclePlan = plan, Arrangement = arrangement };
+                (int)(lastSavedSettings.RestDurationMs / 60_000), rates)
+            {
+                CyclePlan = plan, Arrangement = arrangement, RestActivities = activities, KnownCustomActivityIds = knownActivities
+            };
             var result = await app.HandleAsync(new(Guid.NewGuid(), command, null, null));
             Render(result.Snapshot);
             if (result.Disposition == CommandDisposition.Rejected || result.Persistence.Status != PersistenceStatus.Saved)
                 return SettingsSaveFailed("设置未保存，请重试。");
 
+            var submittedIds = activities.CustomActivities.Select(activity => activity.Id).ToHashSet();
+            var added = result.Snapshot.DefaultSettings.RestActivities?.CustomActivities.Where(activity => !submittedIds.Contains(activity.Id)) ?? [];
+            savedEditValues = [.. submittedValues, .. added.SelectMany(activitySettingsEditor.AddSavedActivity)];
             lastSavedSettings = result.Snapshot.DefaultSettings;
-            savedEditValues = submittedValues;
+            if (startupRegistration is { } registration && startupSetting?.IsChecked is bool startup && startup != savedStartup)
+            {
+                registration.SetEnabled(startup);
+                savedStartup = startup;
+                startupSetting.IsEnabled = registration.CanEnable || startup;
+            }
+            if (floatingPresenter is { } presenter && floatingSetting?.IsChecked is bool floating && floating != savedFloating &&
+                !await presenter.SaveEnabledAsync(floating))
+                return SettingsSaveFailed("悬浮沙漏设置未保存，请重试。");
             cycleEditor.ClearCaptureFeedback();
             settingsFeedback.Text = "设置已保存，新计划从下一轮生效。";
             return true;
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            ErrorLog.Report("settings.save", error);
             return SettingsSaveFailed("设置未保存，请重试。");
         }
         finally
         {
             savingSettings = false;
             settingsPage.IsEnabled = true;
-            UpdateSettingsStatus(!SettingsEditValues().SequenceEqual(savedEditValues));
+            AddActivitiesSavedDuringCheckIn(app.ReadSnapshot().DefaultSettings);
+            UpdateSettingsStatus(SettingsHaveChanges());
         }
     }
 
@@ -178,7 +223,7 @@ public partial class MainWindow
     {
         if (AllowClose) return;
         e.Cancel = true;
-        if (!await ConfirmSettingsLeaveAsync()) return;
+        if (!await ConfirmAllLeaveAsync()) return;
         Hide();
     }
 }

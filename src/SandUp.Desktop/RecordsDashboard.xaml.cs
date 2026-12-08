@@ -14,7 +14,7 @@ public partial class RecordsDashboard : UserControl
     private const long MinuteMs = 60_000;
     private static readonly double[] AxisScales = [10, 20, 30, 60, 90, 120, 180, 240, 360, 480, 720, 1440];
     private readonly IHistoryService history;
-    private readonly IReadOnlyList<ActivityDefinition> activities;
+    private IReadOnlyList<ActivityDefinition> activities;
     private readonly Func<SessionRecord, Task> editActivities;
     private readonly Dictionary<DateOnly, RadioButton> columns = new();
     private IReadOnlyList<DaySummary> days = [];
@@ -49,10 +49,12 @@ public partial class RecordsDashboard : UserControl
             ShowFeedback("请选择今天或更早的日期。");
         };
         ActivityCards.SizeChanged += (_, args) => ActivityCards.Columns = args.NewSize.Width >= 420 ? 4 : 2;
-        AddAction(ManagementActions, "刷新统计", RefreshAsync);
-        AddAction(ManagementActions, "导出全部记录", export);
-        AddAction(ManagementActions, "清空已结束记录", clear);
+        AddAction(ManagementActions, "刷新统计", RefreshAsync, "刷新统计");
+        AddAction(ManagementActions, "导出全部记录", export, "导出记录");
+        AddAction(ManagementActions, "清空已结束记录", clear, "清空记录");
     }
+
+    public void UpdateActivities(IReadOnlyList<ActivityDefinition> catalog) => activities = catalog;
 
     public Task RefreshAsync()
     {
@@ -132,8 +134,9 @@ public partial class RecordsDashboard : UserControl
                 days = result;
                 RenderChart();
             }
-            catch
+            catch (Exception error)
             {
+                ErrorLog.Report("records.chart", error);
                 if (request != generation) return;
                 SetChartMessage("统计暂时无法读取。");
             }
@@ -150,7 +153,7 @@ public partial class RecordsDashboard : UserControl
                 ? "当日耐久度  ·  " + string.Join("    ", BodyPartDisplay.Order.Select(part =>
                     $"{BodyPartDisplay.Name(part)} {summary.Reminder.Levels.For(part):0.#}"))
                 : "当日耐久度  ·  当日暂无记录";
-            RenderActivityCounts(summary.ActivityCounts);
+            RenderActivityCounts(summary);
         }
         await LoadSessionsAsync(day, null, request);
     }
@@ -199,15 +202,18 @@ public partial class RecordsDashboard : UserControl
         }
     }
 
-    private void RenderActivityCounts(IReadOnlyDictionary<string, int> counts)
+    private void RenderActivityCounts(DaySummary day)
     {
         ActivityCards.Children.Clear();
-        foreach (var activity in activities)
+        var currentIds = activities.Select(activity => activity.ActivityId).ToHashSet();
+        var names = activities.Select(activity => (activity.ActivityId, activity.DisplayName))
+            .Concat(day.CustomActivityNames.Where(entry => !currentIds.Contains(entry.Key)).Select(entry => (entry.Key, entry.Value)));
+        foreach (var (activityId, name) in names)
         {
             var item = new DockPanel();
             var count = new TextBlock
             {
-                Text = $"{counts.GetValueOrDefault(activity.ActivityId)} 次",
+                Text = $"{day.ActivityCounts.GetValueOrDefault(activityId)} 次",
                 Foreground = UiTheme.Text,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(6, 0, 0, 0),
@@ -217,8 +223,9 @@ public partial class RecordsDashboard : UserControl
             item.Children.Add(count);
             item.Children.Add(new TextBlock
             {
-                Text = activity.DisplayName, Foreground = UiTheme.Muted,
-                FontSize = 12, VerticalAlignment = VerticalAlignment.Center
+                Text = name, Foreground = UiTheme.Muted,
+                FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = name
             });
             ActivityCards.Children.Add(new Border
             {
@@ -273,15 +280,13 @@ public partial class RecordsDashboard : UserControl
     {
         try
         {
-            var result = await history.GetSessionsAsync(new(new(day, day), cursor, 100));
+            var result = await history.GetSessionsAsync(new(new(day, day), cursor, 100) { IncludeRelatedDates = true });
             if (request != generation) return false;
             if (today != DateOnly.FromDateTime(DateTime.Today)) { await RefreshAsync(); return false; }
-            DetailMessage.Text = "当天开始的轮次";
-            if (cursor is null && result.Items.Count == 0)
-                DetailMessage.Text = days.Any(item => item.LocalDate == day && (item.WorkMs > 0 || item.RestMs > 0))
-                    ? "这一天没有开始的轮次。跨午夜延续的计时仍计入上方时长。"
-                    : "这一天还没有轮次记录。";
-            foreach (var session in result.Items) SessionRows.Children.Add(CreateSessionRow(session));
+            DetailMessage.Text = cursor is null && result.Items.Count == 0 ? "这一天还没有轮次记录。" : "";
+            var activitiesBySession = result.Activities.ToLookup(activity => activity.SessionId);
+            foreach (var session in result.Items)
+                SessionRows.Children.Add(CreateSessionRow(day, session, activitiesBySession[session.SessionId]));
             if (result.NextCursor is string next)
             {
                 var more = IconButtons.Create("加载更多");
@@ -295,8 +300,9 @@ public partial class RecordsDashboard : UserControl
             }
             return true;
         }
-        catch
+        catch (Exception error)
         {
+            ErrorLog.Report("records.sessions", error);
             if (request == generation)
             {
                 DetailMessage.Text = "轮次读取失败，请重试。";
@@ -305,7 +311,7 @@ public partial class RecordsDashboard : UserControl
         }
     }
 
-    private Border CreateSessionRow(SessionRecord session)
+    private Border CreateSessionRow(DateOnly day, SessionRecord session, IEnumerable<ActivityReport> activityReports)
     {
         var layout = new DockPanel();
         if (session.Outcome != SessionOutcome.Active)
@@ -326,18 +332,34 @@ public partial class RecordsDashboard : UserControl
             _ => "中断"
         };
         var labels = new StackPanel();
+        var crossesDays = day != session.StartedLocalDate ||
+            session.EndedLocalDate is { } end && end != session.StartedLocalDate;
+        var startTime = TimeZoneInfo.TryFindSystemTimeZoneById(session.StartTimeZoneId, out var zone)
+            ? TimeZoneInfo.ConvertTime(session.StartedAtUtc, zone) : session.StartedAtUtc.ToLocalTime();
         labels.Children.Add(new TextBlock
         {
-            Text = $"{session.StartedAtUtc.ToLocalTime():HH:mm}  ·  {outcome}",
+            Text = crossesDays ? $"{session.StartedLocalDate:M/d} {startTime:HH:mm}  ·  {outcome}" :
+                $"{startTime:HH:mm}  ·  {outcome}",
             FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = UiTheme.Text
         });
-        var activity = session.CheckInStatus == CheckInStatus.Reported ? "已自报活动" : "活动未记录";
+        var activityNames = string.Join("、", activityReports.Select(report => report.Name));
+        var activity = activityNames.Length == 0 ? "未活动" : activityNames;
         labels.Children.Add(new TextBlock
         {
-            Text = $"工作 {Duration(session.WorkMs)}  ·  休息 {Duration(session.RestMs)}  ·  {activity}",
+            Text = $"{(crossesDays ? "整轮  ·  " : "")}工作 {Duration(session.WorkMs)}  ·  休息 {Duration(session.RestMs)}  ·  {activity}",
             TextWrapping = TextWrapping.Wrap, FontSize = 12,
             Foreground = UiTheme.Muted, Margin = new Thickness(0, 3, 0, 0)
         });
+        if (session.Outcome != SessionOutcome.Active && !string.IsNullOrWhiteSpace(session.ResumeNote))
+        {
+            var memo = new TextBlock
+            {
+                Text = $"备忘录  ·  {session.ResumeNote}",
+                TextWrapping = TextWrapping.Wrap, FontSize = 12,
+                Foreground = UiTheme.Text, Margin = new Thickness(0, 5, 0, 0)
+            };
+            labels.Children.Add(memo);
+        }
         layout.Children.Add(labels);
         return new Border
         {
@@ -346,13 +368,13 @@ public partial class RecordsDashboard : UserControl
         };
     }
 
-    private Button AddAction(Panel panel, string label, Func<Task> action)
+    private Button AddAction(Panel panel, string label, Func<Task> action, string? visibleLabel = null)
     {
-        var button = IconButtons.Create(label);
+        var button = IconButtons.Create(label, visibleLabel);
         button.Click += async (_, _) =>
         {
             try { await action(); }
-            catch { ShowFeedback("操作未完成，请重试。"); }
+            catch (Exception error) { ErrorLog.Report("records.action", error); ShowFeedback("操作未完成，请重试。"); }
         };
         panel.Children.Add(button);
         return button;

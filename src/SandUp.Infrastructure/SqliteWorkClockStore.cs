@@ -14,6 +14,9 @@ public sealed partial class SqliteWorkClockStore : IWorkClockStore, IWorkClockRe
     private readonly SemaphoreSlim gate = new(1, 1);
     private bool ready;
     private static readonly HashSet<string> Activities = ["walk", "look_away", "relax_shoulders_hands", "other"];
+    // v1 clock, v2 journal, v3 assessments and nesting, v4 shared tasks, v5 habit scheduling,
+    // v6 task schedules, v7 task archives and linked harvests, v8 typed harvest fields.
+    public const int SchemaVersion = 8;
     public SqliteWorkClockStore(string databasePath) => path = Path.GetFullPath(databasePath);
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HealthyWorkClock", "healthy-work.db");
     private SqliteConnection Connect()
@@ -58,9 +61,13 @@ public sealed partial class SqliteWorkClockStore : IWorkClockStore, IWorkClockRe
             {
                 ready = false;
                 previous = Convert.ToInt32(Scalar(c, null, "PRAGMA user_version"));
-                if (previous > 1) return new MigrationReport(previous, previous, false, "Database schema is newer than this application.");
+                if (previous > SchemaVersion) return new MigrationReport(previous, previous, false, MigrationReport.NewerSchemaError);
                 if (Convert.ToString(Scalar(c, null, "PRAGMA quick_check")) != "ok") return new MigrationReport(previous, previous, false, "Database integrity check failed.");
+                if (previous < 2 && !string.Equals(Convert.ToString(Scalar(c, null, "PRAGMA journal_mode=WAL")), "wal", StringComparison.OrdinalIgnoreCase))
+                    return new MigrationReport(previous, previous, false, "Unable to enable SQLite WAL.");
                 using var tx = c.BeginTransaction();
+                previous = Convert.ToInt32(Scalar(c, tx, "PRAGMA user_version"));
+                if (previous > SchemaVersion) return new MigrationReport(previous, previous, false, MigrationReport.NewerSchemaError);
                 Exec(c, tx, """
                     CREATE TABLE IF NOT EXISTS metadata(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL);
                     INSERT OR IGNORE INTO metadata VALUES(1,0);
@@ -72,14 +79,24 @@ public sealed partial class SqliteWorkClockStore : IWorkClockStore, IWorkClockRe
                     CREATE INDEX IF NOT EXISTS slices_by_date ON time_slices(local_date,session_id);
                     CREATE TABLE IF NOT EXISTS session_activities(session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,activity_id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session_id,activity_id));
                     CREATE TABLE IF NOT EXISTS operation_receipts(operation_id TEXT PRIMARY KEY,command_id TEXT,session_id TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,revision INTEGER NOT NULL,payload TEXT NOT NULL);
-                    PRAGMA user_version=1;
                     """);
                 if (Value<StoredSettings>(c, tx, "settings") is null)
                     SaveValue(c, tx, "settings", new StoredSettings(new SettingsSnapshot(1500000, 300000, 20000, new long[] { 180000, 300000 }, 1), DateTimeOffset.UtcNow, 1));
                 if (Value<WorkspaceDraft>(c, tx, "draft") is null) SaveValue(c, tx, "draft", new WorkspaceDraft("", DateTimeOffset.UtcNow));
                 InstallReminderInvalidation(c, tx);
+                if (previous < 2) SqliteJournalStore.InstallSchema(c, tx);
+                if (previous < SchemaVersion)
+                {
+                    if (previous < 3) SqliteJournalStore.InstallV3Schema(c, tx);
+                    if (previous < 4) SqliteJournalStore.InstallTaskLibrary(c, tx);
+                    if (previous < 5) SqliteJournalStore.InstallHabitSchedules(c, tx);
+                    SqliteJournalStore.InstallTaskSchedules(c, tx);
+                    if (previous < 7) SqliteJournalStore.InstallHarvestsAndArchive(c, tx);
+                    if (previous < 8) SqliteJournalStore.InstallHarvestFields(c, tx);
+                    Exec(c, tx, $"PRAGMA user_version={SchemaVersion}");
+                }
                 ResetReminderCache();
-                tx.Commit(); ready = true; return new MigrationReport(previous, 1, true, null);
+                tx.Commit(); ready = true; return new MigrationReport(previous, SchemaVersion, true, null);
             }, true);
         }
         catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or JsonException)
@@ -118,7 +135,12 @@ public sealed partial class SqliteWorkClockStore : IWorkClockStore, IWorkClockRe
                 Exec(c, tx, "DELETE FROM session_activities WHERE session_id=$p0", replacement.SessionId.ToString());
                 foreach (var activity in replacement.Activities.DistinctBy(a => a.ActivityId))
                 {
-                    if (activity.SessionId != replacement.SessionId || !Activities.Contains(activity.ActivityId)) throw new InvalidDataException("Invalid activity.");
+                    var validCustom = CustomRestActivity.IsCustomId(activity.ActivityId) &&
+                        RestActivityOption.HasText(activity.DisplayName, RestActivityOption.MaxNameLength) &&
+                        activity.Recovery is not null;
+                    if (activity.SessionId != replacement.SessionId || !(Activities.Contains(activity.ActivityId) || validCustom) ||
+                        activity.Recovery is { IsValid: false })
+                        throw new InvalidDataException("Invalid activity.");
                     Exec(c, tx, "INSERT INTO session_activities VALUES($p0,$p1,$p2)", activity.SessionId.ToString(), activity.ActivityId, Json(activity));
                 }
             }
@@ -150,11 +172,24 @@ public sealed partial class SqliteWorkClockStore : IWorkClockStore, IWorkClockRe
     public Task<SessionPage> QuerySessionsAsync(SessionQuery query) => Run(c =>
     {
         Validate(query.Range); if (query.PageSize is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(query.PageSize));
+        using var tx = c.BeginTransaction();
         var cursor = query.Cursor is null ? null : JsonSerializer.Deserialize<string[]>(Convert.FromBase64String(query.Cursor));
-        var items = Read<SessionRecord>(c, null, "SELECT payload FROM sessions WHERE start_date >= $p0 AND start_date <= $p1 AND ($p2 IS NULL OR started_utc < $p2 OR (started_utc=$p2 AND session_id<$p3)) ORDER BY started_utc DESC,session_id DESC LIMIT $p4", Date(query.Range.From), Date(query.Range.To), cursor?[0], cursor?[1], query.PageSize + 1);
+        var items = Read<SessionRecord>(c, tx, """
+            SELECT payload FROM sessions
+            WHERE (start_date BETWEEN $p0 AND $p1 OR ($p5 AND (
+                end_date BETWEEN $p0 AND $p1 OR session_id IN (
+                    SELECT session_id FROM time_slices WHERE local_date BETWEEN $p0 AND $p1))))
+                AND ($p2 IS NULL OR started_utc < $p2 OR (started_utc=$p2 AND session_id<$p3))
+            ORDER BY started_utc DESC,session_id DESC LIMIT $p4
+            """, Date(query.Range.From), Date(query.Range.To), cursor?[0], cursor?[1], query.PageSize + 1, query.IncludeRelatedDates);
         string? next = null;
         if (items.Count > query.PageSize) { items.RemoveAt(items.Count - 1); var last = items[^1]; next = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new[] { Utc(last.StartedAtUtc), last.SessionId.ToString() })); }
-        return new SessionPage(items, next, DateTimeOffset.UtcNow);
+        if (items.Count == 0) return new SessionPage(items, next, DateTimeOffset.UtcNow);
+        var keys = string.Join(",", items.Select((_, index) => $"$p{index}"));
+        var activities = Read<ActivityReport>(c, tx,
+            $"SELECT payload FROM session_activities WHERE session_id IN ({keys}) ORDER BY activity_id",
+            items.Select(session => (object)session.SessionId.ToString()).ToArray());
+        return new SessionPage(items, next, DateTimeOffset.UtcNow) { Activities = activities };
     });
     public Task<IReadOnlyList<TimeSlice>> QuerySlicesAsync(DateRange range) => Run<IReadOnlyList<TimeSlice>>(c => { Validate(range); return Read<TimeSlice>(c, null, "SELECT payload FROM time_slices WHERE local_date >= $p0 AND local_date <= $p1 ORDER BY local_date,session_id,sequence_no", Date(range.From), Date(range.To)); });
     public Task<int> ClearHistoryAsync(ClearHistoryRequest request) => Run(c =>

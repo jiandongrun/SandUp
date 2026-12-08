@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet('Restore','Build','Test','Run','Smoke','Publish')][string]$Action='Build',
     [string]$SdkPath
 )

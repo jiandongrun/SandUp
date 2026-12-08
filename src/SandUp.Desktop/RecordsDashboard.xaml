@@ -197,10 +197,7 @@
                 <StackPanel x:Name="SessionRows"/>
             </StackPanel>
         </Border>
-        <DockPanel Margin="2,0,0,0">
-            <StackPanel x:Name="ManagementActions" DockPanel.Dock="Right" Orientation="Horizontal"/>
-            <TextBlock Text="记录管理" Style="{StaticResource SectionTitle}" FontSize="14" VerticalAlignment="Center"/>
-        </DockPanel>
+        <WrapPanel x:Name="ManagementActions" HorizontalAlignment="Right"/>
         <TextBlock x:Name="Feedback" Foreground="{x:Static ui:UiTheme.Muted}" TextWrapping="Wrap"
                    AutomationProperties.LiveSetting="Polite" Margin="2,0,0,0"/>
     </StackPanel>

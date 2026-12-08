@@ -7,18 +7,18 @@ internal enum SettingsLeaveChoice { KeepEditing, Discard, Save }
 
 internal static class SettingsLeaveDialog
 {
-    internal static SettingsLeaveChoice Ask(Window owner)
+    internal static SettingsLeaveChoice Ask(Window owner, string subject = "设置")
     {
         var title = new TextBlock
         {
-            Text = "要保存设置修改吗？", FontSize = 18, FontWeight = FontWeights.SemiBold,
+            Text = $"要保存{subject}修改吗？", FontSize = 18, FontWeight = FontWeights.SemiBold,
             Foreground = UiTheme.Text
         };
         var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
         var content = new StackPanel { Margin = new Thickness(20), Children = { title, buttons } };
         var dialog = new Window
         {
-            Owner = owner, Title = "未保存的设置", Content = content, FontFamily = UiTypography.Family,
+            Owner = owner, Title = $"未保存的{subject}", Content = content, FontFamily = UiTypography.Family,
             Width = 374, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
             Icon = AppBranding.WindowIcon

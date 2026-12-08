@@ -1,0 +1,32 @@
+{
+  "format": "sandup-task-page",
+  "version": 2,
+  "instructions": [
+    "输出 UTF-8 JSON。保留 format 和 version，替换示例，省略无需导入的模块。任务、任务编排的 id 使用 UUID。复用已有任务时保留导出的任务 id 和 name。",
+    "libraryTasks 定义名称和可选描述。taskLinks 的 parentId 和 childId 引用任务 id。编排中的 taskId 引用任务 id，parentId 引用同一日或周期内的另一条编排 id。tasks 数组顺序就是编排顺序。",
+    "repeatRules 使用 taskId 指向库任务、start 指定生效日 YYYY-MM-DD、kind 指定每天 daily、周一至周五 weekdays、每周选日 selectedDays、每周一次 weekly 或暂停 paused。同一任务在任一日期使用最新的有效规则。",
+    "仅 selectedDays 需要 days，周日=1、周一=2、周二=4、周三=8、周四=16、周五=32、周六=64，所选日期相加。每周一次出现在周任务中。",
+    "repeatSkips 仅用于跳过某次。periodType 为 day 时 period 写 YYYY-MM-DD，为 week 时写 ISO 周 YYYY-Www。无需跳过时可省略。",
+    "dailyEntries 的 date 写 YYYY-MM-DD，selfFulfillment 可填 0 至 100。weeklyPlans、monthlyPlans、yearlyPlans 的 period 分别写 YYYY-Www、YYYY-MM、YYYY。notes 是备注或复盘。done 仅在确认已完成时填 true。只安排重复时，填写库任务和规则即可。",
+    "导入补充空白或缺少的内容。现有完成状态、备注、评分和已设置的重复规则优先。"
+  ],
+  "libraryTasks": [
+    {"id":"edca5443-e59f-4451-8610-be415b2e0001","name":"阅读 20 分钟","description":"记录一个值得复查的问题。"},
+    {"id":"edca5443-e59f-4451-8610-be415b2e0002","name":"本周复盘"},
+    {"id":"edca5443-e59f-4451-8610-be415b2e0003","name":"整理第一章摘要"}
+  ],
+  "taskLinks": [
+    {"parentId":"edca5443-e59f-4451-8610-be415b2e0001","childId":"edca5443-e59f-4451-8610-be415b2e0003"}
+  ],
+  "repeatRules": [
+    {"taskId":"edca5443-e59f-4451-8610-be415b2e0001","start":"2026-12-07","kind":"weekdays"},
+    {"taskId":"edca5443-e59f-4451-8610-be415b2e0002","start":"2026-12-07","kind":"weekly"}
+  ],
+  "repeatSkips": [],
+  "dailyEntries": [
+    {"date":"2026-12-07","tasks":[{"id":"edca5443-e59f-4451-8610-be415b2e0004","taskId":"edca5443-e59f-4451-8610-be415b2e0003","done":false}]}
+  ],
+  "weeklyPlans": [],
+  "monthlyPlans": [],
+  "yearlyPlans": []
+}

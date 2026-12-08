@@ -20,13 +20,15 @@ public readonly record struct ReminderLevels(double Eyes, double Shoulders, doub
         return new(Remaining(BodyPart.Eyes), Remaining(BodyPart.Shoulders), Remaining(BodyPart.Back),
             Remaining(BodyPart.Abdomen), Remaining(BodyPart.Legs), Remaining(BodyPart.Pelvic));
     }
-    public ReminderLevels Restore(string activityId) => activityId switch
+    public ReminderLevels Restore(string activityId) => Restore(ActivityRecovery.DefaultFor(activityId));
+
+    public ReminderLevels Restore(ActivityRecovery recovery)
     {
-        "look_away" => this with { Eyes = Math.Min(Maximum, Eyes + 12) },
-        "relax_shoulders_hands" => this with { Shoulders = Math.Min(Maximum, Shoulders + 12) },
-        "walk" => this with { Back = Math.Min(Maximum, Back + 6), Abdomen = Math.Min(Maximum, Abdomen + 3), Legs = Math.Min(Maximum, Legs + 12), Pelvic = Math.Min(Maximum, Pelvic + 4) },
-        _ => this
-    };
+        var current = this;
+        double Restored(BodyPart part) => Math.Min(Maximum, current.For(part) + recovery.For(part));
+        return new(Restored(BodyPart.Eyes), Restored(BodyPart.Shoulders), Restored(BodyPart.Back),
+            Restored(BodyPart.Abdomen), Restored(BodyPart.Legs), Restored(BodyPart.Pelvic));
+    }
 }
 public sealed record ReminderDayState(ReminderLevels Levels, bool HasRecords)
 {

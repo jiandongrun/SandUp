@@ -1,0 +1,109 @@
+{
+  "format": "sandup-task-page",
+  "version": 1,
+  "instructions": [
+    "填写后输出 UTF-8 JSON。保留 format 和 version，替换或删除下面的示例，只保留实际要导入的内容。无需填写任何私人信息。",
+    "libraryTasks 定义唯一的任务名称和可选的多行描述。新建任务、习惯和每一次编排时分别生成 UUID。复用现有任务或习惯时，优先从 SandUp 导出的文件保留原 ID 和名称。空模块可以省略或留空数组。",
+    "taskLinks 是任务库关系，parentId 和 childId 都引用 libraryTasks。日、周、月、年记录中的 tasks 按数组顺序编排，taskId 引用 libraryTasks，parentId 引用同一记录内的编排 id。需要同时记录库内关系和实际编排关系时，两处都填写。",
+    "date 使用 YYYY-MM-DD。weeklyPlans 的 period 使用 ISO 周 YYYY-Www（周一开始），monthlyPlans 使用 YYYY-MM，yearlyPlans 使用 YYYY。notes 是每日备注或周期复盘，selfFulfillment 是 0 至 100 的整数或省略。",
+    "习惯 status 可填 active、inactive、removed。frequency 可填 daily、weekdays、once。仅当天习惯用 once，同日在 habitOverrides 中将 included 设为 true。checkedHabits、habitOverrides 与可选的已安排习惯快照 habitTargets 均引用 habits。没有明确完成的任务用 done: false，习惯未完成则不列入 checkedHabits。",
+    "legacyScore 和 carriedFrom 是导出文件中的历史字段，填写新计划时省略。导入会补充已有日期或周期中的新增内容，保留现有编排的完成状态和已填写的备注及评分。"
+  ],
+  "libraryTasks": [
+    {
+      "id": "edca5443-e59f-4451-8610-be415b2e0001",
+      "name": "完成读书笔记",
+      "description": "用自己的话概括主题、论点和证据。"
+    },
+    {
+      "id": "edca5443-e59f-4451-8610-be415b2e0002",
+      "name": "整理第一章摘要",
+      "description": "记录三个要点和一个待查的问题。"
+    }
+  ],
+  "taskLinks": [
+    {
+      "parentId": "edca5443-e59f-4451-8610-be415b2e0001",
+      "childId": "edca5443-e59f-4451-8610-be415b2e0002"
+    }
+  ],
+  "habits": [
+    {
+      "id": "edca5443-e59f-4451-8610-be415b2e0003",
+      "name": "阅读 20 分钟",
+      "status": "active",
+      "frequency": "weekdays"
+    },
+    {
+      "id": "edca5443-e59f-4451-8610-be415b2e0004",
+      "name": "归档本次阅读资料",
+      "status": "active",
+      "frequency": "once"
+    }
+  ],
+  "dailyEntries": [
+    {
+      "date": "2026-12-07",
+      "tasks": [
+        {
+          "id": "edca5443-e59f-4451-8610-be415b2e0005",
+          "taskId": "edca5443-e59f-4451-8610-be415b2e0001",
+          "done": false
+        },
+        {
+          "id": "edca5443-e59f-4451-8610-be415b2e0006",
+          "taskId": "edca5443-e59f-4451-8610-be415b2e0002",
+          "parentId": "edca5443-e59f-4451-8610-be415b2e0005",
+          "done": false
+        }
+      ],
+      "notes": "",
+      "checkedHabits": [],
+      "habitOverrides": [
+        {
+          "habitId": "edca5443-e59f-4451-8610-be415b2e0004",
+          "included": true
+        }
+      ]
+    }
+  ],
+  "weeklyPlans": [
+    {
+      "period": "2026-W50",
+      "tasks": [
+        {
+          "id": "edca5443-e59f-4451-8610-be415b2e0007",
+          "taskId": "edca5443-e59f-4451-8610-be415b2e0001",
+          "done": false
+        }
+      ],
+      "notes": ""
+    }
+  ],
+  "monthlyPlans": [
+    {
+      "period": "2026-12",
+      "tasks": [
+        {
+          "id": "edca5443-e59f-4451-8610-be415b2e0008",
+          "taskId": "edca5443-e59f-4451-8610-be415b2e0001",
+          "done": false
+        }
+      ],
+      "notes": ""
+    }
+  ],
+  "yearlyPlans": [
+    {
+      "period": "2026",
+      "tasks": [
+        {
+          "id": "edca5443-e59f-4451-8610-be415b2e0009",
+          "taskId": "edca5443-e59f-4451-8610-be415b2e0001",
+          "done": false
+        }
+      ],
+      "notes": ""
+    }
+  ]
+}

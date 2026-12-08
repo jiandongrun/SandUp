@@ -24,10 +24,19 @@ public sealed record ActivityReplacement(Guid SessionId, IReadOnlyList<ActivityR
 public sealed record AtomicWriteBatch(Guid OperationId, long ExpectedStorageRevision, IReadOnlyList<SessionRecord> Sessions, IReadOnlyList<TimeSlice> Slices, IReadOnlyList<ActivityReplacement> ActivityReplacements, WorkspaceDraft? Draft, StoredSettings? Settings, CheckpointChange? Checkpoint, OperationReceipt Receipt);
 public enum CommitStatus { Committed, AlreadyCommitted, Conflict, Failed }
 public sealed record CommitResult(CommitStatus Status, long? NewStorageRevision, string? DiagnosticError);
-public sealed record MigrationReport(int PreviousVersion, int CurrentVersion, bool Succeeded, string? Error);
+public sealed record MigrationReport(int PreviousVersion, int CurrentVersion, bool Succeeded, string? Error)
+{
+    public const string NewerSchemaError = "Database schema is newer than this application.";
+}
 public sealed record DateRange(DateOnly From, DateOnly To);
-public sealed record SessionQuery(DateRange Range, string? Cursor, int PageSize);
-public sealed record SessionPage(IReadOnlyList<SessionRecord> Items, string? NextCursor, DateTimeOffset DataAsOfUtc);
+public sealed record SessionQuery(DateRange Range, string? Cursor, int PageSize)
+{
+    public bool IncludeRelatedDates { get; init; }
+}
+public sealed record SessionPage(IReadOnlyList<SessionRecord> Items, string? NextCursor, DateTimeOffset DataAsOfUtc)
+{
+    public IReadOnlyList<ActivityReport> Activities { get; init; } = [];
+}
 public sealed record ClearHistoryRequest(DateRange Range, bool Confirmed, bool IncludeDraft);
 public interface IWorkClockStore { Task<MigrationReport> OpenAndMigrateAsync(); Task<PersistedAppState> LoadAsync(); Task<CommitResult> CommitAsync(AtomicWriteBatch batch); Task<SessionPage> QuerySessionsAsync(SessionQuery query); Task<IReadOnlyList<TimeSlice>> QuerySlicesAsync(DateRange range); Task<int> ClearHistoryAsync(ClearHistoryRequest request); }
 public readonly record struct RoundDurationTotals(long DurationMs, int RoundCount);
@@ -36,6 +45,7 @@ public sealed record DaySummary(DateOnly LocalDate, long WorkMs, long RestMs, in
     IReadOnlyDictionary<string, int> ActivityCounts, DateTimeOffset DataAsOfUtc)
 {
     public ReminderDayState Reminder { get; init; } = new(ReminderLevels.Full, false);
+    public IReadOnlyDictionary<string, string> CustomActivityNames { get; init; } = new Dictionary<string, string>();
 }
 public interface IHistoryService
 {

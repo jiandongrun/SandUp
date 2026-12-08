@@ -13,10 +13,13 @@ namespace SandUp.Desktop;
 
 internal sealed class HomeReminderPanel : Border
 {
+    internal const double HeadingFontSize = 20;
     private static readonly Brush Ink = UiTheme.Text, Muted = UiTheme.Muted, TodayBrush = UiTheme.Green, HistoryBrush = UiTheme.Blue, Track = UiTheme.Line;
-    private const double PartLabelWidth = 110;
-    private readonly Grid table = new() { MaxWidth = 554 };
-    private readonly ColumnDefinition figureColumn = new() { Width = new GridLength(84) };
+    private const double PartLabelWidth = 48, ScoreColumnWidth = 35;
+    private const double SideBySideWidth = 74 + PartLabelWidth + 2 * ScoreColumnWidth;
+    private readonly Grid table = new() { MaxWidth = 290 };
+    private readonly RowDefinition figureRow = new() { Height = new GridLength(0) };
+    private readonly ColumnDefinition figureColumn = new();
     private readonly BodyCompanionFigure figure;
     private readonly TextBlock historyHeader = new() { Text = "历史" };
     private readonly TextBlock status = new() { Foreground = Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap };
@@ -29,11 +32,11 @@ internal sealed class HomeReminderPanel : Border
     public HomeReminderPanel()
     {
         Name = "HomeDurability";
-        Margin = new Thickness(0, 8, 0, 0); Padding = new Thickness(12, 8, 12, 8);
+        Margin = new Thickness(0, 8, 0, 0); Padding = new Thickness(8, 8, 8, 8);
         BorderBrush = UiTheme.Line; BorderThickness = new Thickness(1);
         CornerRadius = new CornerRadius(12); Background = UiTheme.Surface;
         var content = new StackPanel();
-        content.Children.Add(new TextBlock { Text = "耐久度", Foreground = Ink, FontSize = 20, FontWeight = FontWeights.SemiBold });
+        content.Children.Add(new TextBlock { Text = "耐久度", Foreground = Ink, FontSize = HeadingFontSize, FontWeight = FontWeights.SemiBold });
         status.Margin = new Thickness(0, 5, 0, 0); content.Children.Add(status);
         guideTimer.Tick += (_, _) =>
         {
@@ -46,11 +49,26 @@ internal sealed class HomeReminderPanel : Border
         IsVisibleChanged += (_, _) => { if (!IsVisible) CloseGuide(); };
         BuildTable();
         figure = new BodyCompanionFigure(table.RowDefinitions);
-        Grid.SetRowSpan(figure, table.RowDefinitions.Count);
+        Grid.SetRow(figure, 1);
+        Grid.SetRowSpan(figure, table.RowDefinitions.Count - 1);
         table.Children.Insert(0, figure);
-        table.SizeChanged += (_, e) => figureColumn.Width = new GridLength(Math.Clamp(e.NewSize.Width - PartLabelWidth - 248, 84, 196));
+        table.SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged) ArrangeFigure(e.NewSize.Width < SideBySideWidth);
+        };
         content.Children.Add(table); Child = content;
         ShowLoading();
+    }
+
+    private void ArrangeFigure(bool stacked)
+    {
+        if (figure.Stacked == stacked) return;
+        figureRow.Height = new GridLength(stacked ? 114 : 0);
+        figureColumn.Width = stacked ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        Grid.SetRow(figure, stacked ? 0 : 1);
+        Grid.SetRowSpan(figure, stacked ? 1 : table.RowDefinitions.Count - 1);
+        Grid.SetColumnSpan(figure, stacked ? table.ColumnDefinitions.Count : 1);
+        figure.Stacked = stacked;
     }
 
     private void BuildTable()
@@ -58,16 +76,18 @@ internal sealed class HomeReminderPanel : Border
         table.Margin = new Thickness(0, 4, 0, 0);
         table.ColumnDefinitions.Add(figureColumn);
         table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(PartLabelWidth) });
-        table.ColumnDefinitions.Add(new ColumnDefinition()); table.ColumnDefinitions.Add(new ColumnDefinition());
+        table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ScoreColumnWidth) });
+        table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ScoreColumnWidth) });
+        table.RowDefinitions.Add(figureRow);
         table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         AddHeader(new TextBlock { Text = "今日" }, 2); AddHeader(historyHeader, 3);
-        int rowIndex = 1;
+        int rowIndex = 2;
         foreach (var part in BodyPartDisplay.Order)
         {
             table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var identity = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            identity.Children.Add(new BodyMetricIcon(part) { Width = 24, Height = 24 });
-            identity.Children.Add(new TextBlock { Text = BodyPartDisplay.Name(part), Foreground = Ink, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) });
+            identity.Children.Add(new BodyMetricIcon(part) { Width = 20, Height = 20 });
+            identity.Children.Add(new TextBlock { Text = BodyPartDisplay.Name(part), Foreground = Ink, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0) });
             var trigger = CreateGuideTrigger(part, identity);
             Grid.SetRow(trigger, rowIndex); Grid.SetColumn(trigger, 1); table.Children.Add(trigger);
             var today = new MetricCell(BodyPartDisplay.Name(part) + "今日耐久度", TodayBrush);
@@ -147,8 +167,9 @@ internal sealed class HomeReminderPanel : Border
         header.Foreground = Ink;
         header.FontSize = 12;
         header.FontWeight = FontWeights.SemiBold;
-        header.HorizontalAlignment = HorizontalAlignment.Left;
-        header.Margin = new Thickness(4, 0, 0, 2);
+        header.HorizontalAlignment = HorizontalAlignment.Center;
+        header.Margin = new Thickness(0, 0, 0, 3);
+        Grid.SetRow(header, 1);
         Grid.SetColumn(header, column); table.Children.Add(header);
     }
 
@@ -174,16 +195,17 @@ internal sealed class HomeReminderPanel : Border
     private sealed record MetricRow(MetricCell Today, MetricCell History);
     private sealed class MetricCell
     {
-        public Grid Container { get; } = new() { Margin = new Thickness(4, 1, 6, 1), VerticalAlignment = VerticalAlignment.Center };
+        public Grid Container { get; } = new() { Margin = new Thickness(0, 1, 0, 1), HorizontalAlignment = HorizontalAlignment.Center };
         private readonly ProgressBar bar;
-        private readonly TextBlock value = new() { Foreground = Ink, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
+        private readonly TextBlock value = new()
+        {
+            Foreground = Ink, FontSize = 9.5, FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
         public MetricCell(string name, Brush foreground)
         {
-            Container.ColumnDefinitions.Add(new ColumnDefinition());
-            Container.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
-            bar = new ProgressBar { Minimum = 0, Maximum = 100, Height = 6, Background = Track, Foreground = foreground,
-                BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(value, 1);
+            bar = new DurabilityRing { Width = 32, Height = 32, Background = Track, Foreground = foreground };
             AutomationProperties.SetName(bar, name); Container.Children.Add(bar); Container.Children.Add(value);
         }
         public void Set(double? amount)

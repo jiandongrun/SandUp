@@ -2,6 +2,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SandUp.Domain\SandUp.Domain.csproj" />
+    <EmbeddedResource Include="..\..\docs\sandup-task-page-template.json" LogicalName="SandUp.TaskPageTemplateV1.json" />
+    <EmbeddedResource Include="..\..\docs\sandup-task-page-template-v2.json" LogicalName="SandUp.TaskPageTemplate.json" />
   </ItemGroup>
 
   <PropertyGroup>

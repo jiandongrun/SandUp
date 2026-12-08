@@ -1,12 +1,15 @@
 using SandUp.Domain;
 namespace SandUp.Application;
 
-public enum CommandType { StartSession, PauseSession, ResumeSession, BreakNow, DelayBreak, EmergencyExit, EndPausedSession, SaveResumeNote, SelectPrompt, SubmitCheckInAndContinue, SaveCheckInAndStay, DismissCheckIn, UpdateHistoricalCheckIn, UpdateSettings, ClearHistory }
+public enum CommandType { StartSession, PauseSession, ResumeSession, BreakNow, DelayBreak, EmergencyExit, EndPausedSession, SaveResumeNote, SelectPrompt, SubmitCheckInAndContinue, SaveCheckInAndStay, DismissCheckIn, UpdateHistoricalCheckIn, UpdateSettings, ClearHistory, ResetPlanProgress }
 public enum CommandDisposition { Accepted, Rejected, NoOp }
 public enum PersistenceStatus { Saved, Saving, PendingRetry, Unavailable }
 public sealed record PersistenceState(PersistenceStatus Status, DateTimeOffset? LastSavedAtUtc, string? FailureReason);
 public sealed record CommandEnvelope(Guid CommandId, WorkClockCommand Command, Guid? SessionId, long? ExpectedViewRevision);
-public sealed record ActivityDefinition(string ActivityId, string DisplayName, string? PromptId, string? Title, string? Body);
+public sealed record ActivityDefinition(string ActivityId, string DisplayName, string? PromptId, string? Title, string? Body)
+{
+    public ActivityRecovery Recovery { get; init; } = ActivityRecovery.DefaultFor(ActivityId);
+}
 public sealed record PlannedModule(SliceKind Kind, long DurationMs);
 public sealed record PlanProgress(IReadOnlyList<PlannedModule> Modules, int CompletedCount, bool HasCurrent,
     bool HasEarlierModules = false, bool HasLaterModules = false);
@@ -47,6 +50,7 @@ public sealed record OverlayViewModel(Guid BatchId, long RemainingRestMs, string
 public sealed record OverlayAction(Guid BatchId, Guid SessionId, OverlayActionKind Action, string? PromptId = null)
 {
     public IReadOnlyList<string>? ActivityIds { get; init; }
+    public OtherActivityDetails? OtherActivity { get; init; }
     public string? Memo { get; init; }
 }
 public interface IBreakOverlayHost { Task<OverlayResult> ShowAsync(OverlayRequest request, CancellationToken cancellation); void Update(OverlayViewModel model); void CloseAll(Guid? batchId, OverlayCloseReason reason); IDisposable SubscribeActions(Action<OverlayAction> callback); }

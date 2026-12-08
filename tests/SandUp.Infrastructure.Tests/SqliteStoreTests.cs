@@ -145,6 +145,13 @@ public sealed class SqliteStoreTests : IDisposable
         Assert.Equal(default(RoundDurationTotals), days[1].WorkRounds);
         Assert.Equal(new RoundDurationTotals(60000, 1), days[2].WorkRounds);
         Assert.Single(days.Select(day => day.DataAsOfUtc).Distinct());
+        var firstDay = await history.GetSessionsAsync(new(new(Day, Day), null, 1) { IncludeRelatedDates = true });
+        Assert.Equal(id, Assert.Single(firstDay.Items).SessionId);
+        var lastDay = await history.GetSessionsAsync(new(new(next, next), null, 1) { IncludeRelatedDates = true });
+        Assert.Equal(id, Assert.Single(lastDay.Items).SessionId);
+        Assert.Null(lastDay.NextCursor);
+        Assert.Empty((await history.GetSessionsAsync(new(new(next, next), null, 1))).Items);
+        Assert.Single((await history.GetSessionsAsync(new(new(Day, next), null, 1) { IncludeRelatedDates = true })).Items);
         var export = await new CsvHistoryExporter(store).ExportAsync(new(new(next, next), Path.Combine(directory, "cross-day")), default);
         Assert.Equal(ExportStatus.Succeeded, export.Status);
         Assert.Equal(1, export.SessionCount); Assert.Equal(1, export.SliceCount);

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$SourcePath)
+﻿param([Parameter(Mandatory=$true)][string]$SourcePath)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
 $assetRoot=Join-Path (Split-Path $PSScriptRoot -Parent) 'src\SandUp.Desktop\Assets'

@@ -152,10 +152,17 @@ public sealed class WindowHostTests
                     Assert.Equal(Visibility.Visible, illustration.Visibility);
 
                     var date = new DateOnly(2026, 11, 17);
+                    var stretch = new CustomRestActivity(Guid.NewGuid(), new("站姿伸展", new(0, 7, 0, 0, 0, 0)));
                     var model = new OverlayViewModel(request.BatchId, 0, "walk", allowed)
                     {
                         CheckInLocalDate = date,
-                        CheckInActivities = [new("walk", "走动", null, null, null), new("relax_shoulders_hands", "伸展", null, null, null), new("look_away", "远眺", null, null, null), new("other", "其他", null, null, null)]
+                        CheckInActivities =
+                        [
+                            new("walk", "走动", null, null, null), new("relax_shoulders_hands", "伸展", null, null, null),
+                            new("look_away", "远眺", null, null, null),
+                            new(stretch.ActivityId, stretch.Option.Name, null, null, null) { Recovery = stretch.Option.Recovery },
+                            new("other", "其他", null, null, null)
+                        ]
                     };
                     host.Update(model);await dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
                     Assert.Equal(original,Windows());
@@ -184,13 +191,46 @@ public sealed class WindowHostTests
                     choices[1].IsChecked = true;
                     Assert.Equal("伸展，今日耐久度 肩颈 42/100", AutomationProperties.GetName(choices[1]));
                     Assert.Equal("走动，今日耐久度 腰背 20/100，腹部 50/100，臀腿 60/100，肛门 100/100", AutomationProperties.GetName(choices[0]));
+                    var customChoice = choices.Single(choice => Equals(choice.Tag, stretch.ActivityId));
+                    customChoice.IsChecked = true;
+                    Assert.Equal("站姿伸展，今日耐久度 肩颈 37/100", AutomationProperties.GetName(customChoice));
                     host.Update(model);await dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
                     Assert.Same(choices[1], Choices()[1]);Assert.True(choices[1].IsChecked);
                     var buttons=panel.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
                     Assert.Contains(buttons,b=>Equals(b.Content,"稍后继续"));
                     Assert.Contains(buttons,b=>AutomationProperties.GetName(b)=="应急退出  Esc");
-                    buttons.Single(b=>Equals(b.Content,"开始下一轮")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    var action=Assert.Single(received);Assert.Equal(OverlayActionKind.ContinueAfterBreak,action.Action);Assert.Equal(new[]{"relax_shoulders_hands"},action.ActivityIds);
+                    var continueButton = buttons.Single(b => Equals(b.Content, "开始下一轮"));
+                    var form = panel.Children.OfType<ActivityCheckInEditor>().Single();
+                    var fields = form.Children.OfType<StackPanel>().Single();
+                    Assert.Equal(Visibility.Collapsed, fields.Visibility);
+                    choices.Single(choice => Equals(choice.Tag, "other")).IsChecked = true;
+                    Assert.Equal(Visibility.Visible, fields.Visibility);
+                    continueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.Empty(received);
+                    var description = fields.Children.OfType<TextBox>().Single();
+                    description.Text = "拉伸手臂";
+                    continueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.Empty(received);
+                    var recoveryInputs = fields.Children.OfType<ActivityRecoveryEditor>().Single().Children.OfType<DockPanel>()
+                        .SelectMany(field => field.Children.OfType<TextBox>()).ToArray();
+                    var eyesRecovery = recoveryInputs.Single(box => AutomationProperties.GetName(box) == "眼睛耐久度恢复值");
+                    eyesRecovery.Text = "7";
+                    var saveToCatalog = fields.Children.OfType<CheckBox>().Single();
+                    Assert.Equal("同时保存为常用活动", AutomationProperties.GetName(saveToCatalog));
+                    Assert.NotEqual(true, saveToCatalog.IsChecked);
+                    saveToCatalog.IsChecked = true;
+                    description.Text = new string('伸', RestActivityOption.MaxNameLength + 1);
+                    continueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.Empty(received);
+                    description.Text = "拉伸手臂";
+                    scroll.UpdateLayout();
+                    Assert.All(recoveryInputs, box => Assert.InRange(box.TranslatePoint(new Point(box.ActualWidth, 0), fields).X, 0, fields.ActualWidth + .5));
+                    PageNavigationTests.SaveElementPreview(form, "rest-other-activity.png", largerWindow.Background);
+                    continueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var action = Assert.Single(received);
+                    Assert.Equal(OverlayActionKind.ContinueAfterBreak, action.Action);
+                    Assert.Equal(new[] { "relax_shoulders_hands", stretch.ActivityId, "other" }, action.ActivityIds);
+                    Assert.Equal(new OtherActivityDetails("拉伸手臂", new(7, 0, 0, 0, 0, 0)) { SaveToCatalog = true }, action.OtherActivity);
                     var other=((StackPanel)((ScrollViewer)original[1].Content).Content).Children.OfType<WrapPanel>().Single().Children.OfType<Button>().Single(b=>Equals(b.Content,"稍后继续"));
                     other.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Assert.Single(received);
                     var key=new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,PresentationSource.FromVisual(original[0]),0,System.Windows.Input.Key.Escape) { RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent };

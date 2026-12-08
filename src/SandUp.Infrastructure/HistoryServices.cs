@@ -29,22 +29,24 @@ public sealed class SqliteHistoryService(SqliteWorkClockStore store) : IHistoryS
             var day = range.From.AddDays(offset);
             var slices = slicesByDay[day];
             var ended = endedByDay[day];
-            var activityCounts = ended.SelectMany(s => activitiesBySession[s.SessionId])
-                .GroupBy(a => a.ActivityId).ToDictionary(g => g.Key, g => g.Select(a => a.SessionId).Distinct().Count());
+            var activityGroups = ended.SelectMany(s => activitiesBySession[s.SessionId]).GroupBy(a => a.ActivityId).ToArray();
+            var activityCounts = activityGroups.ToDictionary(group => group.Key, group => group.Select(a => a.SessionId).Distinct().Count());
+            var customNames = activityGroups.Where(group => CustomRestActivity.IsCustomId(group.Key))
+                .ToDictionary(group => group.Key, group => group.MaxBy(activity => activity.ReportedAtUtc)!.Name);
             return new DaySummary(day,
                 slices.Where(s => s.Kind == SliceKind.Work).Sum(s => s.DurationMs),
                 slices.Where(s => s.Kind == SliceKind.Rest).Sum(s => s.DurationMs),
                 ended.Count(s => s.Outcome == SessionOutcome.Completed), ended.Count(s => s.Outcome == SessionOutcome.Skipped),
                 ended.Count(s => s.Outcome == SessionOutcome.EndedEarly), ended.Count(s => s.Outcome == SessionOutcome.Interrupted),
                 SummarizeRoundDurations(ended.Select(s => s.WorkMs)), SummarizeRoundDurations(ended.Select(s => s.RestMs)),
-                activityCounts, asOf) { Reminder = snapshot.Reminders[day] };
+                activityCounts, asOf) { Reminder = snapshot.Reminders[day], CustomActivityNames = customNames };
         }).ToArray();
     }
 
     internal static ReminderDayState SummarizeReminder(IEnumerable<TimeSlice> slices, IEnumerable<SessionRecord> ended,
         ILookup<Guid, ActivityReport> activitiesBySession, ReminderRates rates, ReminderLevels history)
     {
-        var events = new List<(DateTimeOffset Time, int Order, long WorkMs, string? Activity)>();
+        var events = new List<(DateTimeOffset Time, int Order, long WorkMs, ActivityRecovery? Recovery)>();
         bool hasRecords = false;
         foreach (var slice in slices)
         {
@@ -55,17 +57,18 @@ public sealed class SqliteHistoryService(SqliteWorkClockStore store) : IHistoryS
         foreach (var session in ended)
         {
             if (session.CheckInStatus != CheckInStatus.Reported || !session.EndedAtUtc.HasValue) continue;
-            foreach (var activity in activitiesBySession[session.SessionId].Select(a => a.ActivityId).Distinct())
+            foreach (var activity in activitiesBySession[session.SessionId].DistinctBy(a => a.ActivityId))
             {
-                if (activity is not ("look_away" or "relax_shoulders_hands" or "walk")) continue;
+                var recovery = activity.AppliedRecovery;
+                if (recovery == default || !recovery.IsValid) continue;
                 hasRecords = true;
-                events.Add((session.EndedAtUtc.Value, 1, 0, activity));
+                events.Add((session.EndedAtUtc.Value, 1, 0, recovery));
             }
         }
         var levels = ReminderLevels.Full;
         foreach (var item in events.OrderBy(e => e.Time).ThenBy(e => e.Order))
         {
-            if (item.Activity is not null) levels = levels.Restore(item.Activity);
+            if (item.Recovery is { } recovery) levels = levels.Restore(recovery);
             else levels = levels.Consume(item.WorkMs, rates, history);
         }
         return new(levels, hasRecords);

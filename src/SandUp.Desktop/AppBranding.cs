@@ -3,7 +3,8 @@ using System.Windows.Media;
 namespace SandUp.Desktop;
 public static class AppBranding
 {
-    public const string DisplayName = "SandUp · 沙立";
+    public const string Name = "SandUp";
+    public const string DisplayName = Name + " · 沙立";
 
     public static BitmapSource WindowIcon { get; }=LoadWindowIcon();
     private static BitmapSource LoadWindowIcon()

@@ -124,7 +124,8 @@ public class CoordinatorTests
         f.Store.BlockNext = new(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Store.WriteStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Store.FailNext = true;
-        var command = new CommandEnvelope(Guid.NewGuid(), new SubmitCheckInAndContinue(id, []), id, null);
+        var details = new OtherActivityDetails("站姿伸展", new(0, 5, 0, 0, 0, 0)) { SaveToCatalog = true };
+        var command = new CommandEnvelope(Guid.NewGuid(), new SubmitCheckInAndContinue(id, ["other"], details), id, null);
         var submit = f.App.HandleAsync(command);
         await f.Store.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.NotEqual(SessionPhase.Working, f.App.ReadSnapshot().Session.Phase);
@@ -132,8 +133,15 @@ public class CoordinatorTests
         f.Store.BlockNext.SetResult();
         Assert.Equal(ErrorCode.StorageUnavailable, (await submit).Error);
         Assert.Equal(SessionPhase.Paused, f.App.ReadSnapshot().Session.Phase);
+        Assert.Null(f.App.ReadSnapshot().DefaultSettings.RestActivities);
+        Assert.Null((await f.Store.LoadAsync()).Settings.Settings.RestActivities);
         await f.App.RetryPendingSaveAsync();
         await f.App.HandleAsync(command);
+        var activity = Assert.Single(f.App.ReadSnapshot().DefaultSettings.RestActivities!.CustomActivities);
+        Assert.Equal(details.Description, activity.Option.Name);
+        Assert.Equal(activity, Assert.Single((await f.Store.LoadAsync()).Settings.Settings.RestActivities!.CustomActivities));
+        Assert.Equal(activity.ActivityId, Assert.Single(f.Store.Operations.Values.SelectMany(batch => batch.ActivityReplacements)
+            .SelectMany(replacement => replacement.Activities)).ActivityId);
         Assert.Equal(2, f.Store.Sessions.Count);
         Assert.Equal(SessionPhase.Paused, f.App.ReadSnapshot().Session.Phase);
         Assert.Equal(0, f.App.ReadSnapshot().Session.WorkElapsedMs);
@@ -154,8 +162,8 @@ public class CoordinatorTests
 
     [Fact] public async Task T14_T23_RecoveryIsPausedAndRetainsRoundSettingsAndDraft()
     {
-        var f = await Fixture.Create(); await f.Send(new SaveResumeNote("next item"));
-        await f.Send(new StartSession()); await f.Advance(10_000);
+        var f = await Fixture.Create(); await f.Send(new StartSession());
+        await f.Send(new SaveResumeNote("next item")); await f.Advance(10_000);
         await f.Send(new UpdateSettings(40, 8));
         var recovered = await Fixture.Create(f.Store);
         Assert.Equal(SessionPhase.Paused, recovered.App.ReadSnapshot().Session.Phase);
@@ -389,6 +397,48 @@ public class CoordinatorTests
         Assert.Equal("下一步核对数据", (await f.Store.LoadAsync()).CurrentSession!.ResumeNote);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EachNewRoundStartsWithABlankMemoAndKeepsThePreviousRecord(bool continueImmediately)
+    {
+        var f = await Fixture.Create();
+        var plan = CyclePlan.Compose([new CycleWork(60), new CycleRest(1, "walk")], true);
+        await f.Send(new UpdateSettings(1, 1) { CyclePlan = plan });
+        await f.Send(new StartSession());
+        const string memo = "回来核对数据";
+        await RestNow(f, memo);
+        await f.Barrier();
+        Assert.Equal(memo, Assert.IsType<OverlayViewModel>(f.Overlay.LastUpdate).Memo);
+        var first = f.App.ReadSnapshot().CurrentSessionId!.Value;
+        await f.Advance(1000);
+        Assert.Equal(SessionPhase.AwaitingCheckIn, f.App.ReadSnapshot().Session.Phase);
+
+        if (continueImmediately)
+        {
+            await f.Send(new SubmitCheckInAndContinue(first, []));
+        }
+        else
+        {
+            await f.Send(new SaveCheckInAndStay(first, []));
+            Assert.True((await f.App.ShutdownAsync(TimeSpan.FromSeconds(1))).Saved);
+            f = await Fixture.Create(f.Store);
+            await f.Send(new StartSession());
+        }
+
+        Assert.Equal(SessionPhase.Working, f.App.ReadSnapshot().Session.Phase);
+        Assert.Equal("", f.App.ReadSnapshot().WorkspaceDraft);
+        Assert.Equal("", (await f.Store.LoadAsync()).WorkspaceDraft.Text);
+        await RestNow(f);
+        await f.Barrier();
+        Assert.Equal("", Assert.IsType<OverlayViewModel>(f.Overlay.LastUpdate).Memo);
+        var second = f.App.ReadSnapshot().CurrentSessionId!.Value;
+        await f.Advance(1000);
+        Assert.Equal("", f.Store.Sessions[second].ResumeNote);
+        Assert.Equal(memo, f.Store.Sessions[first].ResumeNote);
+        await f.App.ShutdownAsync(TimeSpan.FromSeconds(1));
+    }
+
     [Fact]
     public async Task DismissedEditorDoesNotRequireManualRest()
     {
@@ -422,9 +472,9 @@ public class CoordinatorTests
     }
 
     private static CyclePlan TinyPlan(int repeats = 2) => new(1, 1, "look_away", [new(repeats, 2, "walk")]);
-    private static async Task RestNow(Fixture f)
+    private static async Task RestNow(Fixture f, string? memo = null)
     {
-        await f.Send(new BreakNow());
+        await f.Send(new BreakNow(memo));
         for (var i = 0; i < 100 && f.App.ReadSnapshot().Session.Phase != SessionPhase.Resting; i++) { await Task.Delay(1); await f.Barrier(); }
         Assert.Equal(SessionPhase.Resting, f.App.ReadSnapshot().Session.Phase);
     }
@@ -479,6 +529,40 @@ public class CoordinatorTests
         Assert.Equal(new[] { new PlannedModule(SliceKind.Work, 120_000), new PlannedModule(SliceKind.Rest, 120_000) },
             f.App.ReadSnapshot().PlanProgress!.Modules.ToArray());
         Assert.Equal(120000, f.App.ReadSnapshot().NextWorkDurationMs);
+    }
+
+    [Fact]
+    public async Task IdlePlanResetRetriesAtomicallyAndReopensAtFirstModule()
+    {
+        var f = await Fixture.Create();
+        var plan = CyclePlan.Compose([new CycleRest(1, "walk"), new CycleWork(20), new CycleRest(2, "look_away")], true);
+        await f.Send(new UpdateSettings(1, 1) { CyclePlan = plan });
+        Assert.DoesNotContain(CommandType.ResetPlanProgress, f.App.ReadSnapshot().AllowedCommands);
+        await f.Send(new StartSession());
+        for (var i = 0; i < 100 && f.App.ReadSnapshot().Session.Phase != SessionPhase.Resting; i++)
+        {
+            await Task.Delay(1);
+            await f.Barrier();
+        }
+        Assert.Equal(SessionPhase.Resting, f.App.ReadSnapshot().Session.Phase);
+        Assert.Equal(ErrorCode.InvalidState, (await f.Send(new ResetPlanProgress())).Error);
+        await f.Advance(1000);
+        await f.Send(new DismissCheckIn(f.App.ReadSnapshot().PendingCheckInSessionId!.Value));
+        Assert.Contains(CommandType.ResetPlanProgress, f.App.ReadSnapshot().AllowedCommands);
+        Assert.Equal(20000, f.App.ReadSnapshot().NextWorkDurationMs);
+        var completed = Assert.Single(f.Store.Sessions.Values);
+        f.Store.FailNext = true;
+        Assert.Equal(PersistenceStatus.PendingRetry, (await f.Send(new ResetPlanProgress())).Persistence.Status);
+        Assert.Equal(1, (await f.Store.LoadAsync()).Settings.CycleCompletedRounds);
+        Assert.Equal(PersistenceStatus.Saved, (await f.App.RetryPendingSaveAsync()).Persistence.Status);
+        Assert.Equal(completed, Assert.Single(f.Store.Sessions.Values));
+        await f.App.ShutdownAsync(TimeSpan.FromSeconds(1));
+        f = await Fixture.Create(f.Store);
+        var snapshot = f.App.ReadSnapshot();
+        Assert.Equal(0, snapshot.PlanProgress!.CompletedCount);
+        Assert.Equal(1000, snapshot.NextRestDurationMs);
+        Assert.DoesNotContain(CommandType.ResetPlanProgress, snapshot.AllowedCommands);
+        await f.App.ShutdownAsync(TimeSpan.FromSeconds(1));
     }
     [Fact] public async Task CyclePausedSecondSegmentRestoresExactCountdown()
     {
@@ -605,6 +689,32 @@ public class CoordinatorTests
         Assert.Equal(21_600_000, f.App.ReadSnapshot().Session.RemainingMs);
     }
 
+    [Fact]
+    public async Task NewerDatabaseVersionReportsSpecificMessageAndLogsFailure()
+    {
+        var recorded = new List<(string Area, string Message)>();
+        var previous = ErrorLog.Sink;
+        ErrorLog.Sink = new RecordingSink(recorded);
+        try
+        {
+            var store = new MemoryStore { MigrationResult = new(4, 4, false, MigrationReport.NewerSchemaError) };
+            var f = await Fixture.Create(store);
+            var snapshot = f.App.ReadSnapshot();
+            Assert.Equal(PersistenceStatus.Unavailable, snapshot.Persistence.Status);
+            Assert.Contains("更新版本", snapshot.Persistence.FailureReason);
+            Assert.Contains(recorded, item => item.Area == "store.migrate" && item.Message.Contains("v4"));
+        }
+        finally
+        {
+            ErrorLog.Sink = previous;
+        }
+    }
+
+    private sealed class RecordingSink(List<(string Area, string Message)> entries) : IErrorSink
+    {
+        public void Write(string area, string message, Exception? error) => entries.Add((area, message));
+    }
+
     private sealed class Fixture
     {
         public TestClock Clock = new(); public TestPulse Pulse = new(); public MemoryStore Store = null!;
@@ -676,7 +786,8 @@ public class CoordinatorTests
         private long _revision; private RuntimeCheckpoint? _checkpoint;
         private StoredSettings _settings = new(WorkClockApplication.Defaults() with { WorkDurationMs = 60_000, RestDurationMs = 60_000 }, DateTimeOffset.MinValue, 1);
         private WorkspaceDraft _draft = new("", DateTimeOffset.MinValue);
-        public Task<MigrationReport> OpenAndMigrateAsync() => Task.FromResult(new MigrationReport(1, 1, true, null));
+        public MigrationReport MigrationResult = new(3, 3, true, null);
+        public Task<MigrationReport> OpenAndMigrateAsync() => Task.FromResult(MigrationResult);
         public Task<PersistedAppState> LoadAsync()
         {
             var id = _checkpoint?.SessionId;

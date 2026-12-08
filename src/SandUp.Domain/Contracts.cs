@@ -15,6 +15,7 @@ public sealed record SettingsSnapshot(long WorkDurationMs, long RestDurationMs, 
     public CyclePlan? CyclePlan { get; init; }
     public CycleArrangement? Arrangement { get; init; }
     public ReminderRates ReminderRates { get; init; } = ReminderRates.Default;
+    public RestActivitySettings? RestActivities { get; init; }
 }
 public sealed record SessionState(Guid? SessionId, SessionPhase Phase, SessionPhase? ResumePhase, PauseReason? PauseReason, SettingsSnapshot? Settings, long WorkElapsedMs, long RestElapsedMs, long CurrentWorkTargetMs, bool DelayUsed, long RequestedDelayMs, long ActualDelayMs, Guid? CurrentSliceId, Guid? OverlayBatchId, ClockSample? ClockAnchor, TimeSlice? CurrentSlice, long SubMillisecondTicks, int NextSliceSequence)
 {

@@ -17,34 +17,36 @@
         <Setter Property="Padding" Value="7,4"/>
     </Style>
 
-    <Style TargetType="TextBox">
-        <Setter Property="Foreground" Value="{x:Static ui:UiTheme.Text}"/>
-        <Setter Property="Background" Value="{x:Static ui:UiTheme.Field}"/>
-        <Setter Property="CaretBrush" Value="{x:Static ui:UiTheme.Text}"/>
-        <Setter Property="SelectionBrush" Value="{x:Static ui:UiTheme.Selected}"/>
-        <Setter Property="BorderBrush" Value="{x:Static ui:UiTheme.Line}"/>
+    <Style x:Key="DarkTextEditing" TargetType="primitives:TextBoxBase">
+        <Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource ControlFieldBrush}"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource ControlTextBrush}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource ControlSelectedBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ControlLineBrush}"/>
         <Setter Property="Padding" Value="6,4"/>
         <Setter Property="VerticalContentAlignment" Value="Stretch"/>
         <Setter Property="Template">
             <Setter.Value>
-                <ControlTemplate TargetType="TextBox">
+                <ControlTemplate TargetType="primitives:TextBoxBase">
                     <Border x:Name="Field" CornerRadius="4" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
                         <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Field" Property="BorderBrush" Value="{x:Static ui:UiTheme.Green}"/>
+                            <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource ControlAccentBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
     </Style>
+    <Style TargetType="TextBox" BasedOn="{StaticResource DarkTextEditing}"/>
+    <Style x:Key="JournalHarvestTextBox" TargetType="RichTextBox" BasedOn="{StaticResource DarkTextEditing}"/>
 
     <Style TargetType="Button">
-        <Setter Property="Foreground" Value="{x:Static ui:UiTheme.Text}"/>
-        <Setter Property="Background" Value="{x:Static ui:UiTheme.Raised}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource ControlRaisedBrush}"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="Template">
@@ -55,17 +57,14 @@
                         <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="AutomationProperties.Name" Value="保存设置">
-                            <Setter TargetName="Surface" Property="Background" Value="{x:Static ui:UiTheme.Rest}"/>
-                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Surface" Property="Background" Value="{x:Static ui:UiTheme.Hover}"/>
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Surface" Property="Background" Value="{x:Static ui:UiTheme.Selected}"/>
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ControlSelectedBrush}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Surface" Property="BorderBrush" Value="{x:Static ui:UiTheme.Green}"/>
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource ControlAccentBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.32"/>
@@ -77,21 +76,21 @@
     </Style>
 
     <Style TargetType="CheckBox">
-        <Setter Property="Foreground" Value="{x:Static ui:UiTheme.Text}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="CheckBox">
                     <StackPanel Orientation="Horizontal" Background="Transparent">
                         <Border x:Name="Mark" Width="14" Height="14" CornerRadius="3" Margin="0,0,6,0"
-                                BorderBrush="{x:Static ui:UiTheme.Muted}" BorderThickness="1" Background="{x:Static ui:UiTheme.Field}" VerticalAlignment="Center">
+                                BorderBrush="{DynamicResource ControlMutedBrush}" BorderThickness="1" Background="{DynamicResource ControlFieldBrush}" VerticalAlignment="Center">
                             <Path x:Name="Tick" Data="M2 6 L5 9 L10 3" Stroke="{x:Static ui:UiTheme.Canvas}" StrokeThickness="1.6" Visibility="Collapsed"/>
                         </Border>
                         <ContentPresenter VerticalAlignment="Center"/>
                     </StackPanel>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Mark" Property="Background" Value="{x:Static ui:UiTheme.Green}"/>
-                            <Setter TargetName="Mark" Property="BorderBrush" Value="{x:Static ui:UiTheme.Green}"/>
+                            <Setter TargetName="Mark" Property="Background" Value="{DynamicResource ControlAccentBrush}"/>
+                            <Setter TargetName="Mark" Property="BorderBrush" Value="{DynamicResource ControlAccentBrush}"/>
                             <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
@@ -104,7 +103,7 @@
     </Style>
 
     <Style TargetType="ComboBoxItem">
-        <Setter Property="Foreground" Value="{x:Static ui:UiTheme.Text}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/>
         <Setter Property="Padding" Value="7,4"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="Template">
@@ -118,7 +117,93 @@
                                 <Setter TargetName="Option" Property="Background" Value="{x:Static ui:UiTheme.Work}"/>
                         </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
-                                <Setter TargetName="Option" Property="Background" Value="{x:Static ui:UiTheme.Hover}"/>
+                                <Setter TargetName="Option" Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="JournalHarvestChoices" TargetType="ListBox">
+        <Setter Property="Background" Value="{DynamicResource ControlFieldBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ControlLineBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="4"/>
+        <Setter Property="MaxHeight" Value="176"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="ItemTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text}"/>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="ItemContainerStyle">
+            <Setter.Value>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Focusable" Value="False"/>
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <Border x:Name="Choice" Background="Transparent" CornerRadius="4" Margin="0,1">
+                                    <DockPanel>
+                                        <Border x:Name="Accent" DockPanel.Dock="Left" Width="2" Margin="2,4,0,4"
+                                                CornerRadius="1" Background="Transparent"/>
+                                        <ContentPresenter Margin="6,4,7,4" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
+                                    </Trigger>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ControlSelectedBrush}"/>
+                                        <Setter TargetName="Accent" Property="Background" Value="{DynamicResource ControlAccentBrush}"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBox">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                        <ScrollViewer Focusable="False" CanContentScroll="True"
+                                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="JournalRatingHelpButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Width" Value="26"/>
+        <Setter Property="Height" Value="26"/>
+        <Setter Property="Foreground" Value="{DynamicResource ControlAccentBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ControlLineBrush}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Circle" CornerRadius="13" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Circle" Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Circle" Property="BorderBrush" Value="{DynamicResource ControlAccentBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -127,8 +212,8 @@
     </Style>
 
     <Style TargetType="ComboBox">
-        <Setter Property="Foreground" Value="{x:Static ui:UiTheme.Text}"/>
-        <Setter Property="Background" Value="{x:Static ui:UiTheme.Field}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource ControlFieldBrush}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBox">
@@ -144,7 +229,7 @@
                         <Border x:Name="Field" IsHitTestVisible="False" Background="{TemplateBinding Background}"
                                 CornerRadius="4" BorderThickness="1" BorderBrush="Transparent" Padding="5,2">
                             <DockPanel>
-                                <Path DockPanel.Dock="Right" Data="M0 0 L3 3 L6 0" Stroke="{x:Static ui:UiTheme.Muted}"
+                                <Path DockPanel.Dock="Right" Data="M0 0 L3 3 L6 0" Stroke="{DynamicResource ControlMutedBrush}"
                                       StrokeThickness="1" VerticalAlignment="Center" Margin="4,0,0,0"/>
                                 <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
                                                   ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
@@ -154,7 +239,7 @@
                         </Border>
                         <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
                                PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True">
-                            <Border Background="{x:Static ui:UiTheme.Raised}" BorderBrush="{x:Static ui:UiTheme.Line}" BorderThickness="1" CornerRadius="5"
+                            <Border Background="{DynamicResource ControlRaisedBrush}" BorderBrush="{DynamicResource ControlLineBrush}" BorderThickness="1" CornerRadius="5"
                                     Padding="2" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
                                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                                     <ItemsPresenter/>
@@ -164,10 +249,10 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Field" Property="Background" Value="{x:Static ui:UiTheme.Hover}"/>
+                            <Setter TargetName="Field" Property="Background" Value="{DynamicResource ControlHoverBrush}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                            <Setter TargetName="Field" Property="BorderBrush" Value="{x:Static ui:UiTheme.Green}"/>
+                            <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource ControlAccentBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -214,7 +299,7 @@
     </Style>
 
     <Style TargetType="Expander">
-        <Setter Property="Foreground" Value="{x:Static ui:UiTheme.Text}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ControlTextBrush}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Expander">
@@ -226,15 +311,15 @@
                                 <ControlTemplate TargetType="ToggleButton">
                                     <Border x:Name="Header" BorderBrush="Transparent" BorderThickness="1" CornerRadius="4" Padding="3" Background="Transparent">
                                         <StackPanel Orientation="Horizontal">
-                                            <Path x:Name="Arrow" Data="M1,1 L5,5 1,9" Stroke="{x:Static ui:UiTheme.Green}" StrokeThickness="1.4"
+                                            <Path x:Name="Arrow" Data="M1,1 L5,5 1,9" Stroke="{DynamicResource ControlAccentBrush}" StrokeThickness="1.4"
                                                   Width="10" Margin="2,0,5,0" VerticalAlignment="Center"/>
                                             <ContentPresenter VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Data" Value="M1,3 L5,7 9,3"/></Trigger>
-                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Header" Property="Background" Value="{x:Static ui:UiTheme.Hover}"/></Trigger>
-                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Header" Property="BorderBrush" Value="{x:Static ui:UiTheme.Green}"/></Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Header" Property="Background" Value="{DynamicResource ControlHoverBrush}"/></Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Header" Property="BorderBrush" Value="{DynamicResource ControlAccentBrush}"/></Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </ToggleButton.Template>
@@ -272,10 +357,21 @@
         </Setter>
     </Style>
     <Style x:Key="FloatingContextMenu" TargetType="ContextMenu">
+        <Style.Resources>
+            <Style TargetType="MenuItem" BasedOn="{StaticResource FloatingMenuAction}"/>
+            <Style TargetType="Separator">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Separator">
+                            <Border Background="{x:Static ui:UiTheme.Line}" Height="1" Margin="6,3"/>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </Style.Resources>
         <Setter Property="Background" Value="{x:Static ui:UiTheme.Raised}"/>
         <Setter Property="Foreground" Value="{x:Static ui:UiTheme.Text}"/>
         <Setter Property="BorderBrush" Value="{x:Static ui:UiTheme.Line}"/>
-        <Setter Property="ItemContainerStyle" Value="{StaticResource FloatingMenuAction}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">

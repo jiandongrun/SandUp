@@ -10,6 +10,149 @@ namespace SandUp.Desktop.Tests;
 public sealed class RoutineStorageJourneyTests
 {
     [Fact]
+    public async Task ActivitySavedFromCheckInSurvivesRestartAndRemovalKeepsItsHistory()
+    {
+        var directory = Directory.CreateTempSubdirectory("SandUp-activity-");
+        var database = Path.Combine(directory.FullName, "routine.db");
+        var epoch = new DateTimeOffset(2026, 11, 19, 9, 0, 0, TimeSpan.Zero);
+        var day = DateOnly.FromDateTime(epoch.Date);
+        var run = new Journey(database, epoch);
+        try
+        {
+            await run.App.InitializeAsync();
+            var plan = CyclePlan.Compose([new CycleWork(60), new CycleRest(1, "walk")], true);
+            await run.Accept(new UpdateSettings(25, 5) { CyclePlan = plan });
+            await run.Accept(new StartSession());
+            await run.Seconds(30);
+            await run.Accept(new BreakNow());
+            await run.WaitForRest();
+            await run.Seconds(1);
+            var sessionId = run.App.ReadSnapshot().PendingCheckInSessionId!.Value;
+            var details = new OtherActivityDetails("站姿伸展", new(.04, 0, 0, 0, 0, 0)) { SaveToCatalog = true };
+            var unknown = new CustomRestActivity(Guid.NewGuid(), new(details.Description, details.Recovery));
+            Assert.Equal(ErrorCode.InvalidActivity, (await run.Send(new SaveCheckInAndStay(sessionId, [unknown.ActivityId]))).Error);
+            var longName = details with { Description = new string('伸', RestActivityOption.MaxNameLength + 1) };
+            Assert.Equal(ErrorCode.InvalidActivity, (await run.Send(new SaveCheckInAndStay(sessionId, ["other"], longName))).Error);
+            await run.Accept(new SaveCheckInAndStay(sessionId, ["other"], details));
+            var activity = Assert.Single(run.App.ReadSnapshot().DefaultSettings.RestActivities!.CustomActivities);
+            Assert.Equal(new RestActivityOption(details.Description, details.Recovery), activity.Option);
+
+            var history = new SqliteHistoryService(run.Store);
+            var summary = await history.GetDayAsync(day);
+            Assert.Equal(1, summary.ActivityCounts[activity.ActivityId]);
+            Assert.Equal("站姿伸展", summary.CustomActivityNames[activity.ActivityId]);
+            Assert.Equal(99.94, summary.Reminder.Levels.Eyes, 6);
+
+            // Save a settings form opened before the activity appeared. Only its known IDs can be removed.
+            await run.Accept(new UpdateSettings(25, 5)
+                { CyclePlan = plan, RestActivities = RestActivitySettings.Default, KnownCustomActivityIds = [] });
+            Assert.True((await run.App.ShutdownAsync(TimeSpan.FromSeconds(1))).Saved);
+            run = new Journey(database, epoch.AddMinutes(1));
+            var reopened = await run.App.InitializeAsync();
+            Assert.Equal(activity, Assert.Single(reopened.DefaultSettings.RestActivities!.CustomActivities));
+            await run.Accept(new StartSession());
+            await run.Accept(new BreakNow());
+            await run.WaitForRest();
+            await run.Seconds(1);
+            var second = run.App.ReadSnapshot().PendingCheckInSessionId!.Value;
+            Assert.Contains(run.Model!.CheckInActivities!, option => option.ActivityId == activity.ActivityId &&
+                option.DisplayName == details.Description && option.Recovery == details.Recovery);
+            await run.Accept(new SaveCheckInAndStay(second, [activity.ActivityId, "other"], details));
+            Assert.Equal(activity, Assert.Single(run.App.ReadSnapshot().DefaultSettings.RestActivities!.CustomActivities));
+
+            history = new SqliteHistoryService(run.Store);
+            Assert.Equal(activity.ActivityId, Assert.Single(await history.GetActivitiesAsync(second)).ActivityId);
+            await run.Accept(new UpdateSettings(25, 5)
+                { CyclePlan = plan, RestActivities = RestActivitySettings.Default, KnownCustomActivityIds = [activity.Id] });
+            Assert.DoesNotContain(run.App.ReadSnapshot().Activities, option => option.ActivityId == activity.ActivityId);
+            var recorded = Assert.Single(await history.GetActivitiesAsync(sessionId));
+            await run.Accept(new UpdateHistoricalCheckIn(sessionId, ["walk", activity.ActivityId]));
+            var updated = await history.GetActivitiesAsync(sessionId);
+            Assert.Contains(recorded, updated);
+            var retained = await history.GetDayAsync(day);
+            Assert.Equal(2, retained.ActivityCounts[activity.ActivityId]);
+            Assert.Equal("站姿伸展", retained.CustomActivityNames[activity.ActivityId]);
+            Assert.Equal(99.98, retained.Reminder.Levels.Eyes, 6);
+        }
+        finally
+        {
+            await run.App.ShutdownAsync(TimeSpan.FromSeconds(1));
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RestartingPausedPlanKeepsActivityNamesRecoveryAndRecordedTime()
+    {
+        var directory = Directory.CreateTempSubdirectory("SandUp-reset-");
+        var database = Path.Combine(directory.FullName, "routine.db");
+        var epoch = new DateTimeOffset(2026, 11, 19, 9, 0, 0, TimeSpan.Zero);
+        var day = DateOnly.FromDateTime(epoch.Date);
+        var run = new Journey(database, epoch);
+        try
+        {
+            await run.App.InitializeAsync();
+            var plan = CyclePlan.Compose([new CycleWork(1800), new CycleRest(1, "walk"),
+                new CycleWork(900), new CycleRest(2, "look_away")], true);
+            var options = RestActivitySettings.Default with { Walk = new("走廊散步", new(.01, 0, 0, 0, 0, 0)) };
+            await run.Accept(new UpdateSettings(25, 5) { CyclePlan = plan, RestActivities = options });
+            Assert.Equal("起身走动", run.App.ReadSnapshot().DefaultSettings.RestActivities!.Walk.Name);
+            await run.Accept(new StartSession());
+            await run.Seconds(30);
+            await run.Accept(new BreakNow("核对第一份记录"));
+            await run.WaitForRest();
+            await run.Seconds(1);
+            var first = run.App.ReadSnapshot().PendingCheckInSessionId!.Value;
+            Assert.Equal(ErrorCode.InvalidActivity, (await run.Send(new SaveCheckInAndStay(first, ["other"]))).Error);
+            Assert.Equal(SessionPhase.AwaitingCheckIn, run.App.ReadSnapshot().Session.Phase);
+            var other = new OtherActivityDetails("拉伸手臂", new(.05, 0, 0, 0, 0, 0));
+            await run.Accept(new SaveCheckInAndStay(first, ["walk", "other"], other));
+
+            var history = new SqliteHistoryService(run.Store);
+            var page = await history.GetSessionsAsync(new(new(day, day), null, 100));
+            Assert.Equal(new[] { "拉伸手臂", "起身走动" }, page.Activities.Select(activity => activity.Name));
+            Assert.Equal("核对第一份记录", Assert.Single(page.Items).ResumeNote);
+            Assert.Equal(99.96, (await history.GetDayAsync(day)).Reminder.Levels.Eyes, 6);
+            var edited = options with { Walk = new("站立走动", new(40, 0, 0, 0, 0, 0)) };
+            await run.Accept(new UpdateSettings(25, 5) { CyclePlan = plan, RestActivities = edited });
+            Assert.Equal(99.96, (await history.GetDayAsync(day)).Reminder.Levels.Eyes, 6);
+            await run.Accept(new UpdateHistoricalCheckIn(first, ["walk", "other"], other with { Recovery = new(.02, 0, 0, 0, 0, 0) }));
+            Assert.Equal(99.93, (await history.GetDayAsync(day)).Reminder.Levels.Eyes, 6);
+            Assert.Equal("起身走动", (await history.GetActivitiesAsync(first)).Single(activity => activity.ActivityId == "walk").Name);
+
+            Assert.Equal(900_000, run.App.ReadSnapshot().NextWorkDurationMs);
+            await run.Accept(new StartSession());
+            var second = run.App.ReadSnapshot().CurrentSessionId!.Value;
+            await run.Seconds(3);
+            Assert.True((await run.App.ShutdownAsync(TimeSpan.FromSeconds(1))).Saved);
+
+            run = new Journey(database, epoch.AddDays(1));
+            var reopened = await run.App.InitializeAsync();
+            Assert.Equal(SessionPhase.Paused, reopened.Session.Phase);
+            Assert.Equal("起身走动", reopened.Activities.Single(activity => activity.ActivityId == "walk").DisplayName);
+            Assert.Equal(40, reopened.Activities.Single(activity => activity.ActivityId == "walk").Recovery.Eyes);
+            Assert.Equal("", reopened.WorkspaceDraft);
+            await run.Accept(new ResetPlanProgress());
+            var reset = run.App.ReadSnapshot();
+            Assert.Equal(0, reset.PlanProgress!.CompletedCount);
+            Assert.Equal(1_800_000, reset.NextWorkDurationMs);
+            var ended = (await run.Store.FindSessionAsync(second))!;
+            Assert.Equal(SessionOutcome.Interrupted, ended.Outcome);
+            Assert.Equal(EndReason.UserEndedPaused, ended.EndReason);
+            Assert.Equal(3000, ended.WorkMs);
+            Assert.Equal("", ended.ResumeNote);
+            Assert.Equal(2, (await run.Store.ReadActivitiesAsync(first)).Count);
+            await run.Accept(new StartSession());
+            Assert.Equal(1_800_000, run.App.ReadSnapshot().Session.RemainingMs);
+        }
+        finally
+        {
+            await run.App.ShutdownAsync(TimeSpan.FromSeconds(1));
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ThirdRoundResumesInLongBreakAndOnlyConfirmedActivitiesReachHistory()
     {
         var directory = Directory.CreateTempSubdirectory("SandUp-routine-");
@@ -139,7 +282,7 @@ public sealed class RoutineStorageJourneyTests
         public void CloseAll(Guid? batchId, OverlayCloseReason reason) { }
         public IDisposable SubscribeActions(Action<OverlayAction> callback) => new Subscription(() => { });
 
-        private Task<CommandResult> Send(WorkClockCommand command) =>
+        public Task<CommandResult> Send(WorkClockCommand command) =>
             App.HandleAsync(new(Guid.NewGuid(), command, null, null));
         public async Task Accept(WorkClockCommand command) =>
             Assert.Equal(CommandDisposition.Accepted, (await Send(command)).Disposition);

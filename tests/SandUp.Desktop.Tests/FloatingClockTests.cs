@@ -155,7 +155,10 @@ public class FloatingClockTests
                     PageNavigationTests.AssertAppFont(((StackPanel)warning.Content).Children.OfType<TextBlock>().First().FontFamily, FontWeights.Normal);
                     Render(SessionPhase.PreBreak,9000);Assert.Same(warning,ui.WarningWindow);
                     var buttons=((StackPanel)warning.Content).Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
-                    Assert.Contains(buttons,b=>AutomationProperties.GetName(b)=="延后 3 分钟");
+                    Assert.IsType<Canvas>(buttons.Single(b => AutomationProperties.GetName(b) == "延后 3 分钟").Content);
+                    Assert.IsType<Canvas>(buttons.Single(b => AutomationProperties.GetName(b) == "延后 5 分钟").Content);
+                    Assert.IsType<Canvas>(buttons.Single(b => AutomationProperties.GetName(b) == "应急退出").Content);
+                    Assert.Equal("开始休息", buttons.Single(b => AutomationProperties.GetName(b) == "开始休息").Content);
                     buttons.Single(b=>AutomationProperties.GetName(b)=="延后 3 分钟").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Assert.Equal(3,Assert.Single(app.Commands.OfType<DelayBreak>()).Minutes);
                     Render(SessionPhase.Delaying,190000,false);Assert.Null(ui.WarningWindow);
